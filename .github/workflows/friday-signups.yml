@@ -1,0 +1,44 @@
+name: Friday signups
+
+# Fridays at 22:30 UTC = 4:30pm Central (standard time, Nov-Mar). The job
+# pre-signs auto_signup players, waits until 5:00pm, then emails the mailing
+# list. It does nothing on Fridays that aren't an opening day.
+# GitHub can start scheduled jobs late, so it starts 30 minutes early.
+on:
+  schedule:
+    - cron: "30 22 * * 5"
+  workflow_dispatch:
+    inputs:
+      send:
+        description: "Actually sign people up and send the email (otherwise a dry run)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: friday-signups
+  cancel-in-progress: false
+
+jobs:
+  open-signups:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          EMAIL_ENABLED: "true"
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.send }}" = "true" ]; then
+            python weekly_open.py --send
+          else
+            python weekly_open.py
+          fi
