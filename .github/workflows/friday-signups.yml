@@ -1,8 +1,7 @@
 name: Friday signups
 
 # Fridays at 22:30 UTC = 4:30pm Central (standard time, Nov-Mar). The job
-# pre-signs auto_signup players, waits until 5:00pm, then emails the mailing
-# list. It does nothing on Fridays that aren't an opening day.
+# waits until 5:00pm, then emails the mailing list. It does nothing on Fridays that aren't an opening day.
 # GitHub can start scheduled jobs late, so it starts 30 minutes early.
 on:
   schedule:
@@ -10,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       send:
-        description: "Actually sign people up and send the email (otherwise a dry run)"
+        description: "Actually send the email (otherwise a dry run)"
         type: boolean
         default: false
 

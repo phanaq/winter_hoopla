@@ -1,18 +1,18 @@
 """Friday signup automation, run by .github/workflows/friday-signups.yml.
 
-On the Friday signups open (4:30pm Central run):
-  1. Pre-sign everyone in public.mailing_list with auto_signup set (mmp/wmp)
-     for next Monday, so they hold the first spots. Each gets the usual
-     "You're in" email.
-  2. Wait until signups open (5:00pm Central), then email everyone in
-     public.mailing_list with subscribed = true (BCC, one email), and record it
-     in public.announcements so it is never sent twice.
+On the Friday signups open (4:30pm Central run), wait until signups open
+(5:00pm Central), then email everyone in public.mailing_list with
+subscribed = true (BCC, one email), and record it in public.announcements so
+it is never sent twice.
 
 Dry run (default) prints what would happen and changes nothing:
     python weekly_open.py
     HOOPLA_NOW="2026-12-04 16:30" python weekly_open.py
 Real run:
     python weekly_open.py --send
+
+Early signups (organizers etc.) are just rows added to public.signups ahead of
+time; this script doesn't touch them.
 
 Needs env vars SUPABASE_URL, SUPABASE_KEY (secret key), SENDER_EMAIL,
 SENDER_PASSWORD (Gmail app password) and EMAIL_ENABLED=true.
@@ -122,33 +122,9 @@ def send_bcc(recipients: List[str], subject: str, text: str, html: str) -> None:
         server.send_message(msg, to_addrs=[sender] + recipients)
 
 
-def presign(client, session, people: List[Dict], send: bool) -> None:
-    active = (
-        client.table("signups").select("email").eq("session_date", session.isoformat())
-        .is_("cancelled_at", "null").execute().data or []
-    )
-    taken = {r["email"].lower() for r in active}
-    for p in people:
-        if p["email"] in taken:
-            print(f"  already signed up: {p['name']}")
-            continue
-        row = {"session_date": session.isoformat(), "name": p["name"], "email": p["email"],
-               "gender_match": p["auto_signup"], "payment_method": None}
-        if not send:
-            print(f"  would sign up: {p['name']} ({p['auto_signup'].upper()})")
-            continue
-        try:
-            client.table("signups").insert(row).execute()
-        except Exception as e:  # e.g. they signed up themselves a moment ago
-            print(f"  skipped {p['name']}: {e}")
-            continue
-        print(f"  signed up: {p['name']} ({p['auto_signup'].upper()})")
-        app.email_status(row, session, on_roster=True)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--send", action="store_true", help="actually sign people up and send email")
+    parser.add_argument("--send", action="store_true", help="actually send the email")
     parser.add_argument("--any-day", action="store_true", help="run even if today isn't the opening day")
     args = parser.parse_args()
 
@@ -164,12 +140,8 @@ def main() -> int:
     print(f"Next session: {session} (signups open {opens:%a %b %d %I:%M%p %Z})")
 
     client = db()
-    people = client.table("mailing_list").select("*").execute().data or []
-    auto = [p for p in people if p.get("auto_signup")]
+    people = client.table("mailing_list").select("email,subscribed").execute().data or []
     recipients = sorted({p["email"] for p in people if p.get("subscribed")})
-
-    print(f"Pre-signing {len(auto)} player(s):")
-    presign(client, session, auto, args.send)
 
     already = client.table("announcements").select("*").eq("session_date", session.isoformat()).execute().data
     if already:
