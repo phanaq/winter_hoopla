@@ -1,7 +1,7 @@
 name: Friday signups
 
 # Fridays at 22:30 UTC = 4:30pm Central (standard time, Nov-Mar). The job
-# waits until 5:00pm, then emails the mailing list. It does nothing on Fridays that aren't an opening day.
+# waits until 5:00pm, then emails everyone with Session 1 checked in the signup sheet. It does nothing on Fridays that aren't an opening day.
 # GitHub can start scheduled jobs late, so it starts 30 minutes early.
 on:
   schedule:
@@ -30,6 +30,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Run
         env:
+          SIGNUP_SHEET_CSV_URL: ${{ secrets.SIGNUP_SHEET_CSV_URL }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}

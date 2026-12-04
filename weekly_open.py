@@ -1,9 +1,11 @@
 """Friday signup automation, run by .github/workflows/friday-signups.yml.
 
 On the Friday signups open (4:30pm Central run), wait until signups open
-(5:00pm Central), then email everyone in public.mailing_list with
-subscribed = true (BCC, one email), and record it in public.announcements so
-it is never sent twice.
+(5:00pm Central), then email everyone with "Session 1" checked in the
+signup Google Sheet (BCC, one email), and record it in public.announcements
+so it is never sent twice. The sheet is read through its "Publish to web" CSV
+link, kept in the SIGNUP_SHEET_CSV_URL env var / GitHub secret (not in this
+public repo, since the sheet has names and emails).
 
 Dry run (default) prints what would happen and changes nothing:
     python weekly_open.py
@@ -14,10 +16,12 @@ Real run:
 Early signups (organizers etc.) are just rows added to public.signups ahead of
 time; this script doesn't touch them.
 
-Needs env vars SUPABASE_URL, SUPABASE_KEY (secret key), SENDER_EMAIL,
-SENDER_PASSWORD (Gmail app password) and EMAIL_ENABLED=true.
+Needs env vars SIGNUP_SHEET_CSV_URL, SUPABASE_URL, SUPABASE_KEY (secret key),
+SENDER_EMAIL, SENDER_PASSWORD (Gmail app password) and EMAIL_ENABLED=true.
 """
 import argparse
+import csv
+import io
 import os
 import smtplib
 import sys
@@ -35,6 +39,24 @@ def db():
     from supabase import create_client
 
     return create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+
+
+SESSION_COLUMN = "Session 1"  # sheet column of checkboxes: who gets the email
+
+
+def sheet_recipients() -> List[str]:
+    """Emails of everyone with SESSION_COLUMN checked in the published sheet."""
+    import requests
+
+    resp = requests.get(os.environ["SIGNUP_SHEET_CSV_URL"], timeout=30)
+    resp.raise_for_status()
+    rows = list(csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig"))))
+    if not rows or SESSION_COLUMN not in rows[0] or "Email" not in rows[0]:
+        raise SystemExit(f"Sheet is missing the 'Email' or '{SESSION_COLUMN}' column; not sending.")
+    return sorted({
+        r["Email"].strip().lower() for r in rows
+        if (r.get(SESSION_COLUMN) or "").strip().upper() == "TRUE" and "@" in (r.get("Email") or "")
+    })
 
 
 USAG_RULES_URL = "https://usagoaltimate.org/full-rule-set"
@@ -140,8 +162,6 @@ def main() -> int:
     print(f"Next session: {session} (signups open {opens:%a %b %d %I:%M%p %Z})")
 
     client = db()
-    people = client.table("mailing_list").select("email,subscribed").execute().data or []
-    recipients = sorted({p["email"] for p in people if p.get("subscribed")})
 
     already = client.table("announcements").select("*").eq("session_date", session.isoformat()).execute().data
     if already:
@@ -153,13 +173,14 @@ def main() -> int:
         print(f"Waiting {wait / 60:.0f} min until signups open...")
         time_mod.sleep(wait)
 
+    recipients = sheet_recipients()  # read after the wait so last-minute sheet edits count
     subject, text, html = announcement_text(session)
     print(f"\nEmail to {len(recipients)} subscriber(s), BCC:\nSubject: {subject}\n\n{text}\n")
     if not args.send:
         print("Dry run: nothing was changed or sent. Use --send to do it for real.")
         return 0
     if not recipients:
-        print("Mailing list is empty; nothing sent.")
+        print(f"Nobody has {SESSION_COLUMN} checked in the sheet; nothing sent.")
         return 0
     send_bcc(recipients, subject, text, html)
     client.table("announcements").insert({"session_date": session.isoformat(),
