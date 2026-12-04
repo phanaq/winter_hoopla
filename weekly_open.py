@@ -37,29 +37,82 @@ def db():
     return create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
 
 
-def announcement_text(session) -> (str, str):
+USAG_RULES_URL = "https://usagoaltimate.usetopscore.com/full-rule-set"
+RULES_DOC_URL = "https://docs.google.com/document/d/1A9NDz113Cw4qZQB8PA5RlyVzL57kmvZgU0tMvcKkz-w/edit?tab=t.2bjdohz6qsi0"
+WAIVER_URL = ""  # link to the blank waiver; the link is left out while this is blank
+
+H = 'style="background:#cfe2f3;font-weight:bold"'  # section heading highlight
+
+
+def announcement_text(session) -> (str, str, str):
+    """Subject, plain-text body and HTML body of the Friday email."""
     week = app.SESSIONS.index(session) + 1
-    subject = f"Winter Hoopla signups are open for {app.fmt_day(session)}"
-    body = (
-        "Hi all,\n\n"
-        f"Signups for Week {week} of Mixed Winter Hoopla are now open!\n\n"
-        f"{app.session_details(session)}\n"
-        f"Spots: {app.spots_for(session, 'mmp')} MMP and {app.spots_for(session, 'wmp')} WMP, "
-        "first come, first served.\n\n"
-        f"Sign up here: {app.APP_URL}\n\n"
-        f"Payment is {app.PRICE} per night (sliding scale $10-30) by Zelle ID: {app.ZELLE_CONTACT} "
-        "or cash at the field. Please use the Zelle ID or QR code, not an email address.\n\n"
-        "If you sign up and can't make it, please remove yourself as soon as you can so someone "
-        "on the waitlist can play.\n\n"
-        "See you Monday!\n- Annie\n\n"
-        f"(Want off this list? Reply to {app.CONTACT_EMAIL}.)"
+    day = f"{session.strftime('%A %B')} {session.day}"  # Monday December 7
+    subject = f"[Mixed Winter Hoopla] Week {week} Signup and Session Info"
+    waiver_html = f'<br>(<a href="{WAIVER_URL}">Link to the blank waiver</a>)' if WAIVER_URL else ""
+    waiver_text = f"\nLink to the blank waiver: {WAIVER_URL}" if WAIVER_URL else ""
+    html = f"""<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5">
+<p>Hello!</p>
+<p>Thank you for your interest in Winter Hoopla, Session 1 Mixed.</p>
+<p><span {H}>Sign Up Information</span><br>
+Here is the link to sign up for Week {week}, {day} from 8:15-10:15pm, indoors at ComEd Rec Center.<br>
+<a href="{app.APP_URL}">{app.APP_URL}</a></p>
+<p><span {H}>Session Format</span><br>
+We play mixed with a 2:2 gender ratio. Each session will start with 15-20 minutes of drills before we move into 15 minute rounds of play. Please arrive a bit early if you want to participate in drills.<br>
+Here is a link to the full <a href="{USAG_RULES_URL}">USAG ruleset</a>. If you are interested in seeing a high level goaltimate strategy doc email me and I will share. <a href="{RULES_DOC_URL}">Here is an abbreviated doc covering the most common rules questions we have encountered.</a></p>
+<p><span {H}>Waiver</span><br>
+Everyone must sign a waiver before participating. You can email us a signed copy before attending or bring a signed copy. We will also have blank copies on-site.{waiver_html}</p>
+<p>If you have any questions or suggestions please reach out. If you know anyone who is interested in mixed or single gender hoopla, please tell them to send an email to <a href="mailto:{app.CONTACT_EMAIL}">{app.CONTACT_EMAIL}</a>.</p>
+<p>Thanks and hope to see you soon!</p>
+<p>Best,<br>Annie</p>
+<p>The Hoopla Hooligans,<br>Annie, Graham, and Tuc</p>
+{{logo}}
+</div>"""
+    text = (
+        "Hello!\n\n"
+        "Thank you for your interest in Winter Hoopla, Session 1 Mixed.\n\n"
+        "SIGN UP INFORMATION\n"
+        f"Here is the link to sign up for Week {week}, {day} from 8:15-10:15pm, indoors at ComEd Rec Center.\n"
+        f"{app.APP_URL}\n\n"
+        "SESSION FORMAT\n"
+        "We play mixed with a 2:2 gender ratio. Each session will start with 15-20 minutes of drills before "
+        "we move into 15 minute rounds of play. Please arrive a bit early if you want to participate in drills.\n"
+        f"Full USAG ruleset: {USAG_RULES_URL}\n"
+        "If you are interested in seeing a high level goaltimate strategy doc email me and I will share.\n"
+        f"Abbreviated doc covering the most common rules questions we have encountered: {RULES_DOC_URL}\n\n"
+        "WAIVER\n"
+        "Everyone must sign a waiver before participating. You can email us a signed copy before attending "
+        f"or bring a signed copy. We will also have blank copies on-site.{waiver_text}\n\n"
+        "If you have any questions or suggestions please reach out. If you know anyone who is interested in "
+        f"mixed or single gender hoopla, please tell them to send an email to {app.CONTACT_EMAIL}.\n\n"
+        "Thanks and hope to see you soon!\n\n"
+        "Best,\nAnnie\n\n"
+        "The Hoopla Hooligans,\nAnnie, Graham, and Tuc\n"
     )
-    return subject, body
+    return subject, text, html
 
 
-def send_bcc(recipients: List[str], subject: str, body: str) -> None:
+def send_bcc(recipients: List[str], subject: str, text: str, html: str) -> None:
+    from email.mime.image import MIMEImage
+    from email.mime.multipart import MIMEMultipart
+
     sender = os.environ["SENDER_EMAIL"]
-    msg = MIMEText(body, "plain")
+    logo = app.drive_image(app.LOGO_DRIVE_ID)
+    html = html.replace(
+        "{logo}", '<img src="cid:hoopla-logo" alt="Winter Hoopla" width="140">' if logo else "")
+
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(text, "plain", "utf-8"))
+    alt.attach(MIMEText(html, "html", "utf-8"))
+    if logo:
+        msg = MIMEMultipart("related")
+        msg.attach(alt)
+        img = MIMEImage(logo)
+        img.add_header("Content-ID", "<hoopla-logo>")
+        img.add_header("Content-Disposition", "inline", filename="winter-hoopla.png")
+        msg.attach(img)
+    else:
+        msg = alt
     msg["From"] = sender
     msg["To"] = sender  # recipients are BCC'd so they can't see each other
     msg["Subject"] = subject
@@ -128,15 +181,15 @@ def main() -> int:
         print(f"Waiting {wait / 60:.0f} min until signups open...")
         time_mod.sleep(wait)
 
-    subject, body = announcement_text(session)
-    print(f"\nEmail to {len(recipients)} subscriber(s), BCC:\nSubject: {subject}\n\n{body}\n")
+    subject, text, html = announcement_text(session)
+    print(f"\nEmail to {len(recipients)} subscriber(s), BCC:\nSubject: {subject}\n\n{text}\n")
     if not args.send:
         print("Dry run: nothing was changed or sent. Use --send to do it for real.")
         return 0
     if not recipients:
         print("Mailing list is empty; nothing sent.")
         return 0
-    send_bcc(recipients, subject, body)
+    send_bcc(recipients, subject, text, html)
     client.table("announcements").insert({"session_date": session.isoformat(),
                                           "recipients": len(recipients)}).execute()
     print("Sent.")
