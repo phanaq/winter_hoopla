@@ -43,8 +43,9 @@ SIGNUP_OPEN_OVERRIDES = {
     date(2026, 11, 16): datetime(2026, 11, 11, 0, 0, tzinfo=TZ),  # week 1 opened early
 }
 
-VENMO_HANDLE = "WinterHoopla"
-VENMO_ENABLED = False  # Venmo @WinterHoopla isn't set up yet; set to True to show it everywhere
+VENMO_HANDLE = "aphan"
+VENMO_URL = f"https://account.venmo.com/u/{VENMO_HANDLE}"
+VENMO_ENABLED = False  # set to True to list Venmo @aphan on the site and in emails
 ZELLE_CONTACT = "WinterHoopla"  # Zelle ID (matches Zelle_QR.png); Zelle option is hidden while blank
 CONTACT_EMAIL = "winterhoopla@gmail.com"
 APP_URL = "https://winter-hoopla.streamlit.app/"
@@ -229,10 +230,10 @@ def session_details(session: date) -> str:
 def payment_options_text() -> str:
     return (
         f"Please pay {PRICE} (standard rate; our sliding scale runs from $10 to $30) using one of these options:\n"
-        f"- Zelle ID: {ZELLE_CONTACT}{' (preferred, no processing fees)' if VENMO_ENABLED else ''}. "
+        f"- Zelle ID: {ZELLE_CONTACT}. "
         "Please include the date of play. Use the Zelle ID (or the QR code on the signup page), "
         "NOT an email address. Zelle payments sent to an email address will not go through.\n"
-        + (f"- Venmo: @{VENMO_HANDLE} (https://venmo.com/u/{VENMO_HANDLE}). Please include the date of play.\n"
+        + (f"- Venmo: @{VENMO_HANDLE} ({VENMO_URL}). Please include the date of play.\n"
            if VENMO_ENABLED else "")
         + "- Cash in person at the field\n"
     )
@@ -408,20 +409,13 @@ def render_payment_info():
         "* Standard: \\$20\n"
         "* Supporter: \\$20-30"
     )
-    if VENMO_ENABLED:
-        st.markdown(
-            "**Payment methods** - Zelle (preferred, no processing fees), Venmo, or cash.  \n"
-            f"**Zelle ID:** {ZELLE_CONTACT}  \n"
-            f"**Venmo:** [@{VENMO_HANDLE}](https://venmo.com/u/{VENMO_HANDLE})"
-        )
-    else:
-        st.markdown(
-            "**Payment methods** - Zelle or cash.  \n"
-            f"**Zelle ID:** {ZELLE_CONTACT}"
-        )
-    st.warning(
-        f"Send Zelle payments to the Zelle ID **{ZELLE_CONTACT}** or scan the QR code below. "
-        "Do **not** send Zelle to an email address. It will not go through."
+    venmo = f"* Venmo: [@{VENMO_HANDLE}]({VENMO_URL})\n" if VENMO_ENABLED else ""
+    st.markdown(
+        "**Payment methods**\n"
+        f"* Zelle ID: {ZELLE_CONTACT}\n"
+        + venmo
+        + "* Cash\n\n"
+        "Please include the date of play in your payment note / description."
     )
 
 
@@ -475,7 +469,8 @@ def render_signup_form(session: date, roster: List[Spot]):
                 "If a spot opens up, we'll email you with payment options."
             )
 
-    payment_options = (["zelle"] if ZELLE_CONTACT else []) + (["venmo"] if VENMO_ENABLED else []) + ["in_person"]
+    # Venmo is listed under Payment but isn't one of these choices.
+    payment_options = (["zelle"] if ZELLE_CONTACT else []) + ["in_person"]
     with st.form("signup", clear_on_submit=False):
         c1, c2 = st.columns(2)
         name = c1.text_input("Full name *")
