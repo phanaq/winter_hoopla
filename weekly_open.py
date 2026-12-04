@@ -114,7 +114,8 @@ Everyone must sign a waiver before participating. You can email us a signed copy
     return subject, text, html
 
 
-def send_bcc(recipients: List[str], subject: str, text: str, html: str) -> None:
+def send_bcc(recipients: List[str], subject: str, text: str, html: str, to: List[str] = ()) -> None:
+    """One email: `to` (default: the sender) visible in To, `recipients` BCC'd."""
     from email.mime.image import MIMEImage
     from email.mime.multipart import MIMEMultipart
 
@@ -136,12 +137,13 @@ def send_bcc(recipients: List[str], subject: str, text: str, html: str) -> None:
     else:
         msg = alt
     msg["From"] = sender
-    msg["To"] = sender  # recipients are BCC'd so they can't see each other
+    to = list(to) or [sender]
+    msg["To"] = ", ".join(to)  # recipients are BCC'd so they can't see each other
     msg["Subject"] = subject
     with smtplib.SMTP(app.EMAIL_CONFIG["smtp_server"], app.EMAIL_CONFIG["smtp_port"]) as server:
         server.starttls()
         server.login(sender, os.environ["SENDER_PASSWORD"])
-        server.send_message(msg, to_addrs=[sender] + recipients)
+        server.send_message(msg, to_addrs=sorted(set(to + recipients)))
 
 
 def main() -> int:

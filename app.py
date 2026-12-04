@@ -20,17 +20,16 @@ START_TIME = time(20, 15)
 END_TIME = time(22, 15)
 TIME_LABEL = "8:15 - 10:15pm"
 PRICE = "$20"  # standard rate; sliding scale is in render_payment_info
-# Sign-up spots per side. Two MMP organizers (Graham and Tuc) play every week without
-# signing up, so MMP has 2 fewer spots and the field ends up 12 MMP + 12 WMP.
-SPOTS = {"mmp": 10, "wmp": 12}
-# Weeks with a different number of spots on one side (Nov 23 - Dec 14: 11 MMP).
+# Spots per side, organizers included: organizers who are playing that week get a
+# row in the signups table ahead of time, so they fill some of these spots.
+SPOTS = {"mmp": 12, "wmp": 12}
+# Weeks with a different number of spots on one side, e.g. {date(2026, 12, 21): {"mmp": 11}}.
+# Past weeks keep the MMP limits they had (Graham and Tuc played without signing up then).
 SPOTS_OVERRIDES = {
+    date(2026, 11, 16): {"mmp": 10},
     date(2026, 11, 23): {"mmp": 11},
     date(2026, 11, 30): {"mmp": 11},
-    date(2026, 12, 7): {"mmp": 11},
-    date(2026, 12, 14): {"mmp": 11},
 }
-
 
 def spots_for(session, side: str) -> int:
     d = session if isinstance(session, date) else date.fromisoformat(str(session)[:10])
@@ -393,7 +392,7 @@ def render_info(session: date):
         f"""
 Session runs {SESSIONS[0].strftime('%B %-d')} - {SESSIONS[-1].strftime('%B %-d')}
 
-- {spots_for(session, 'mmp')} MMP and {spots_for(session, 'wmp')} WMP spots available this week. 2:2 gender match ratio.
+- {spots_for(session, 'mmp')} MMP and {spots_for(session, 'wmp')} WMP spots this week, including organizers already on the roster. 2:2 gender match ratio.
 - We will use the full [USAG ruleset](https://usagoaltimate.org/full-rule-set), which includes **controlled contact**. See our [Winter Hoopla rules doc](https://docs.google.com/document/d/1A9NDz113Cw4qZQB8PA5RlyVzL57kmvZgU0tMvcKkz-w/edit?usp=sharing) for details.
 - Molded plastic or turf cleats are fine. Bring a light, a dark, and water.
 - The first 15-30 minutes may be dedicated to drills depending on interest.
