@@ -37,9 +37,9 @@ def db():
     return create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
 
 
-USAG_RULES_URL = "https://usagoaltimate.usetopscore.com/full-rule-set"
-RULES_DOC_URL = "https://docs.google.com/document/d/1A9NDz113Cw4qZQB8PA5RlyVzL57kmvZgU0tMvcKkz-w/edit?tab=t.2bjdohz6qsi0"
-WAIVER_URL = ""  # link to the blank waiver; the link is left out while this is blank
+USAG_RULES_URL = "https://usagoaltimate.org/full-rule-set"
+RULES_DOC_URL = "https://docs.google.com/document/d/1A9NDz113Cw4qZQB8PA5RlyVzL57kmvZgU0tMvcKkz-w/edit?usp=sharing"
+WAIVER_URL = "https://drive.google.com/file/d/1CbCuJlXK6deAakxhakcUkkTF7jypE3Np/view?usp=sharing"
 
 H = 'style="background:#cfe2f3;font-weight:bold"'  # section heading highlight
 
