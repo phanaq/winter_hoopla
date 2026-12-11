@@ -1,5 +1,5 @@
 # Streamlit secrets - DO NOT COMMIT
-.streamlit/secrets.toml
+.streamlit/secrets*.toml
 
 # Data file (optional - remove if you want to track signup data)
 signup_data.json
