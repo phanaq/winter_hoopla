@@ -1,4 +1,5 @@
 import os
+import re
 import smtplib
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -9,39 +10,18 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 # ---------------------------------------------------------------------------
-# Season settings — edit these each year
+# Season settings — edit these each session
 # ---------------------------------------------------------------------------
+# The schedule (game dates, signup windows, spots) lives in the `games` table and
+# is edited in the admin app's Lottery page, not here.
 TZ = ZoneInfo("America/Chicago")
-SEASON_TITLE = "Winter Hoopla - Session 1 (Mixed)"
+SEASON_TITLE = "Winter Hoopla - Session 2"
+SESSION_LABEL = "Session 2"
 LOCATION = "ComEd Rec Center Indoor Turf"
-FIRST_SESSION = date(2026, 11, 16)  # Mondays
-NUM_SESSIONS = 7
 START_TIME = time(20, 15)
 END_TIME = time(22, 15)
 TIME_LABEL = "8:15 - 10:15pm"
 PRICE = "$20"  # standard rate; sliding scale is in render_payment_info
-# Spots per side, organizers included: organizers who are playing that week get a
-# row in the signups table ahead of time, so they fill some of these spots.
-SPOTS = {"mmp": 12, "wmp": 12}
-# Weeks with a different number of spots on one side, e.g. {date(2026, 12, 21): {"mmp": 11}}.
-# Past weeks keep the MMP limits they had (Graham and Tuc played without signing up then).
-SPOTS_OVERRIDES = {
-    date(2026, 11, 16): {"mmp": 10},
-    date(2026, 11, 23): {"mmp": 11},
-    date(2026, 11, 30): {"mmp": 11},
-}
-
-def spots_for(session, side: str) -> int:
-    d = session if isinstance(session, date) else date.fromisoformat(str(session)[:10])
-    return SPOTS_OVERRIDES.get(d, {}).get(side, SPOTS[side])
-
-# Signups open on the Friday before each Monday session at this time.
-SIGNUP_OPEN_DAYS_BEFORE = 3
-SIGNUP_OPEN_TIME = time(17, 0)
-# Weeks whose signups open at a different time than the usual Friday 5pm.
-SIGNUP_OPEN_OVERRIDES = {
-    date(2026, 11, 16): datetime(2026, 11, 11, 0, 0, tzinfo=TZ),  # week 1 opened early
-}
 
 VENMO_HANDLE = "aphan"
 VENMO_URL = f"https://account.venmo.com/u/{VENMO_HANDLE}"
@@ -49,21 +29,14 @@ VENMO_ENABLED = False  # set to True to list Venmo @aphan on the site and in ema
 ZELLE_CONTACT = "WinterHoopla"  # Zelle ID (matches Zelle_QR.png); Zelle option is hidden while blank
 CONTACT_EMAIL = "winterhoopla@gmail.com"
 APP_URL = "https://winter-hoopla.streamlit.app/"
-ORGANIZER_NOTE = ""  # optional caption shown under "Who's playing"
 
 # Designer assets (hosted on Google Drive)
 FAVICON_DRIVE_ID = "1hpdyNpeAp5AXoyf4svHIog7X0i8h_FvX"
 LOGO_DRIVE_ID = "1hSXQo-9SBkX62tROSl9d_CzjHY3L6zWb"
 
 TABLE = "signups"
+GAMES = "games"
 GENDER_LABELS = {"mmp": "MMP", "wmp": "WMP"}
-PAYMENT_LABELS = {
-    "venmo": f"I've paid on Venmo (@{VENMO_HANDLE})",
-    "zelle": f"I've paid on Zelle (Zelle ID: {ZELLE_CONTACT})",
-    "in_person": "I'll pay cash in person at the field",
-}
-
-SESSIONS = [FIRST_SESSION + timedelta(weeks=i) for i in range(NUM_SESSIONS)]
 
 
 # ---------------------------------------------------------------------------
@@ -84,6 +57,8 @@ EMAIL_CONFIG = {
     "sender_email": _secret("email", "sender_email", "SENDER_EMAIL"),
     "sender_password": _secret("email", "sender_password", "SENDER_PASSWORD"),
     "enabled": str(_secret("email", "enabled", "EMAIL_ENABLED", "false")).lower() == "true",
+    # Testing: when set, every email goes to this address instead of the player.
+    "test_recipient": str(_secret("email", "test_recipient", "TEST_EMAIL_TO", "")).strip(),
 }
 
 
@@ -112,83 +87,137 @@ def drive_image(file_id: str) -> Optional[bytes]:
 
 
 def now() -> datetime:
-    # HOOPLA_NOW="2026-11-13 17:05" lets you preview the app at another time locally.
+    # HOOPLA_NOW="2027-01-05 21:00" lets you preview the app at another time locally.
     override = os.getenv("HOOPLA_NOW")
     if override:
         return datetime.fromisoformat(override).replace(tzinfo=TZ)
     return datetime.now(TZ)
 
 
+def parse_ts(value) -> Optional[datetime]:
+    """Parse a timestamptz string from Supabase (any fractional precision, Z or offset)."""
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=TZ)
+    s = str(value).replace("Z", "+00:00").replace(" ", "T")
+    m = re.match(r"^(.*T\d{2}:\d{2}:\d{2})(\.\d+)?(.*)$", s)
+    if m:  # Python 3.9's fromisoformat needs exactly 0, 3 or 6 fractional digits
+        frac = (m.group(2) or "")[1:]
+        s = m.group(1) + (("." + (frac + "000000")[:6]) if frac else "") + m.group(3)
+    dt = datetime.fromisoformat(s)
+    return dt if dt.tzinfo else dt.replace(tzinfo=TZ)
+
+
 # ---------------------------------------------------------------------------
 # Schedule
 # ---------------------------------------------------------------------------
-def signup_opens_at(session: date) -> datetime:
-    if session in SIGNUP_OPEN_OVERRIDES:
-        return SIGNUP_OPEN_OVERRIDES[session]
-    return datetime.combine(session - timedelta(days=SIGNUP_OPEN_DAYS_BEFORE), SIGNUP_OPEN_TIME, TZ)
+@dataclass
+class Game:
+    date: date
+    side: str  # "mmp" / "wmp"
+    opens_at: datetime
+    closes_at: datetime
+    spots: int
+    drawn_at: Optional[datetime]
+    published_at: Optional[datetime]
+
+    @property
+    def label(self) -> str:
+        return f"{self.date.strftime('%A')} {GENDER_LABELS[self.side]}"
+
+    @property
+    def ends_at(self) -> datetime:
+        return datetime.combine(self.date, END_TIME, TZ)
+
+    @property
+    def week(self) -> date:
+        return self.date - timedelta(days=self.date.weekday())  # Monday of the game's week
+
+    def state(self, at: datetime) -> str:
+        """upcoming → open (lottery entry) → closed (drawing) → published (results out) → over."""
+        if at >= self.ends_at:
+            return "over"
+        if self.published_at:
+            return "published"
+        if at < self.opens_at:
+            return "upcoming"
+        if at < self.closes_at:
+            return "open"
+        return "closed"
 
 
-def session_ends_at(session: date) -> datetime:
-    return datetime.combine(session, END_TIME, TZ)
+def load_games() -> List[Game]:
+    try:
+        data = get_db().table(GAMES).select("*").order("game_date").execute().data or []
+    except Exception:
+        st.error("The `games` table is missing. Run supabase/migrations/20261212000000_lottery.sql.")
+        st.stop()
+    return [
+        Game(
+            date=date.fromisoformat(g["game_date"]),
+            side=g["gender_match"],
+            opens_at=parse_ts(g["opens_at"]),
+            closes_at=parse_ts(g["closes_at"]),
+            spots=int(g["spots"]),
+            drawn_at=parse_ts(g.get("drawn_at")),
+            published_at=parse_ts(g.get("published_at")),
+        )
+        for g in data
+    ]
 
 
-def current_session(at: datetime) -> Optional[date]:
-    """The next session that hasn't finished yet, or None when the season is over."""
-    for s in SESSIONS:
-        if at < session_ends_at(s):
-            return s
-    return None
+def group_weeks(games: List[Game]) -> List[List[Game]]:
+    weeks: Dict[date, List[Game]] = {}
+    for g in games:
+        weeks.setdefault(g.week, []).append(g)
+    return [sorted(weeks[k], key=lambda g: g.date) for k in sorted(weeks)]
 
 
 def fmt_day(d: date) -> str:
     return d.strftime("%A, %B ") + str(d.day)
 
 
+def fmt_short(d: date) -> str:
+    return d.strftime("%a %b ") + str(d.day)
+
+
 def fmt_dt(dt: datetime) -> str:
+    dt = dt.astimezone(TZ)
     return dt.strftime("%A, %B ") + str(dt.day) + dt.strftime(" at %-I:%M%p").lower()
+
+
+def week_label(week: List[Game]) -> str:
+    return " / ".join(fmt_short(g.date) for g in week)
 
 
 # ---------------------------------------------------------------------------
 # Roster logic
 # ---------------------------------------------------------------------------
-@dataclass
-class Spot:
-    row: Dict
-    side: Optional[str]  # "mmp" / "wmp" for rostered players, None for waitlisted
+def roster_order(row: Dict) -> Tuple:
+    """Lottery position first (unranked rows, e.g. late signups, go last), then signup order."""
+    rank = row.get("lottery_rank")
+    return (rank is None, rank or 0, row["id"])
 
 
-def build_roster(rows: List[Dict], session: date) -> Tuple[List[Spot], List[Spot]]:
-    """Fill the roster in signup order. Each side gets spots_for(session, side) spots."""
-    counts = {"mmp": 0, "wmp": 0}
-    roster, waitlist = [], []
-    for row in sorted(rows, key=lambda r: r["id"]):  # ids increase in signup order
-        side = row["gender_match"]
-        if side not in counts:
-            continue
-        if counts[side] < spots_for(session, side):
-            counts[side] += 1
-            roster.append(Spot(row, side))
-        else:
-            waitlist.append(Spot(row, None))
-    return roster, waitlist
+def build_roster(rows: List[Dict], game: Game) -> Tuple[List[Dict], List[Dict]]:
+    ordered = sorted(rows, key=roster_order)
+    return ordered[: game.spots], ordered[game.spots:]
 
 
-def side_waitlist(waitlist: List[Spot], gender_match: str) -> List[Spot]:
-    return [s for s in waitlist if s.row["gender_match"] == gender_match]
+def is_late(row: Dict, game: Game) -> bool:
+    if row.get("lottery_locked"):  # organizers added by hand are never "late"
+        return False
+    created = parse_ts(row.get("created_at"))
+    return bool(created and created >= game.closes_at)
 
 
-def waitlist_position(waitlist: List[Spot], row: Dict) -> int:
-    """1-based position among waitlisted players of the same gender match."""
-    same_side = side_waitlist(waitlist, row["gender_match"])
-    return next(i for i, s in enumerate(same_side, 1) if s.row["id"] == row["id"])
-
-
-def load_rows(session: date) -> List[Dict]:
+def load_rows(game: Game) -> List[Dict]:
     res = (
         get_db()
         .table(TABLE)
-        .select("id,name,email,gender_match,payment_method,created_at")
-        .eq("session_date", session.isoformat())
+        .select("id,name,email,gender_match,payment_method,created_at,lottery_rank,lottery_locked,result_emailed_at")
+        .eq("session_date", game.date.isoformat())
         .is_("cancelled_at", "null")
         .execute()
     )
@@ -200,12 +229,19 @@ def find_active(rows: List[Dict], email: str) -> Optional[Dict]:
     return next((r for r in rows if r["email"].lower() == email), None)
 
 
+def mark_emailed(row: Dict):
+    get_db().table(TABLE).update({"result_emailed_at": datetime.now(TZ).isoformat()}).eq("id", row["id"]).execute()
+
+
 # ---------------------------------------------------------------------------
 # Email
 # ---------------------------------------------------------------------------
 def send_email(to_email: str, subject: str, body: str, cc: Optional[str] = None) -> bool:
     if not EMAIL_CONFIG["enabled"] or not EMAIL_CONFIG["sender_email"]:
         return False
+    if EMAIL_CONFIG["test_recipient"]:
+        subject = f"[TEST → {to_email}] {subject}"
+        to_email, cc = EMAIL_CONFIG["test_recipient"], None
     try:
         msg = MIMEText(body, "plain")
         msg["From"] = EMAIL_CONFIG["sender_email"]
@@ -223,13 +259,22 @@ def send_email(to_email: str, subject: str, body: str, cc: Optional[str] = None)
         return False
 
 
-def session_details(session: date) -> str:
-    return f"Date/Time: {fmt_day(session)}, {TIME_LABEL}\nLocation: {LOCATION}\n"
+SIGN_OFF = "- Annie\n\n(This is an automated email.)"
+
+
+def game_name(game: Game) -> str:
+    return f"the {GENDER_LABELS[game.side]} game"
+
+
+def game_details(game: Game) -> str:
+    return f"Game: {GENDER_LABELS[game.side]} Winter Hoopla indoor goaltimate\nDate/Time: {fmt_day(game.date)}, {TIME_LABEL}\nLocation: {LOCATION}\n"
 
 
 def payment_options_text() -> str:
+    # Keep in sync with payment_text() in winter_hoopla_admin/admin_logic.py.
     return (
-        f"Please pay {PRICE} (standard rate; our sliding scale runs from $10 to $30) using one of these options:\n"
+        f"Please pay {PRICE} (standard rate; our sliding scale runs from $10 to $30) before the session, "
+        "or in cash at the field:\n"
         f"- Zelle ID: {ZELLE_CONTACT}. "
         "Please include the date of play. Use the Zelle ID (or the QR code on the signup page), "
         "NOT an email address. Zelle payments sent to an email address will not go through.\n"
@@ -239,144 +284,170 @@ def payment_options_text() -> str:
     )
 
 
-def payment_reminder(method: Optional[str]) -> str:
-    if method == "in_person":
-        return "Please remember to pay Annie in person.\n"
-    if method in ("venmo", "zelle"):
-        return "Thank you for signing up!\n"
-    return payment_options_text()  # no payment answer yet (e.g. a spot opened while they signed up)
-
-
-def refund_note() -> str:
+def cant_make_it_text() -> str:
     return (
-        f"If you can no longer make it, please remove your signup at {APP_URL} so the next player can join. "
-        "You'll get a confirmation email, and Annie will refund your payment as soon as she can if you've already paid.\n"
+        f"If you can't make it, please remove your signup at {APP_URL} so the next person on the waitlist "
+        "gets your spot. If you've already paid, Annie will refund you as soon as she can.\n"
     )
 
 
-def email_status(row: Dict, session: date, on_roster: bool, position: Optional[int] = None):
-    if on_roster:
-        subject = f"Winter Hoopla - You're in for {fmt_day(session)}"
-        body = (
-            f"Hi {row['name']},\n\n"
-            "You're signed up for Mixed Winter Hoopla indoor goaltimate.\n\n"
-            f"{session_details(session)}\n"
-            f"{payment_reminder(row['payment_method'])}\n"
-            f"{refund_note()}\n"
-            "See you on the field!\n- Annie\n\n(This is an automated email.)"
-        )
-    else:
-        label = GENDER_LABELS[row["gender_match"]]
-        subject = f"Winter Hoopla - Waitlisted for {fmt_day(session)}"
-        body = (
-            f"Hi {row['name']},\n\n"
-            f"You're #{position} on the {label} waitlist for Mixed Winter Hoopla indoor goaltimate. "
-            "No payment is needed for now. If a spot opens up, we'll email you with payment options.\n\n"
-            f"{session_details(session)}\n"
-            f"If you no longer want a spot, please remove yourself from the waitlist at {APP_URL}.\n\n"
-            "- Annie\n\n(This is an automated email.)"
-        )
-    send_email(row["email"], subject, body)
-
-
-def email_promoted(row: Dict, session: date):
+def email_entered(row: Dict, game: Game):
     body = (
         f"Hi {row['name']},\n\n"
-        "A spot opened up and you've been moved off the waitlist. You're now signed up for "
-        "Mixed Winter Hoopla indoor goaltimate.\n\n"
-        f"{session_details(session)}\n"
-        f"{payment_options_text()}\n"
-        f"{refund_note()}\n"
-        "See you on the field!\n- Annie\n\n(This is an automated email.)"
+        f"You're entered in the lottery for {game_name(game)} on {fmt_day(game.date)}.\n\n"
+        f"Lottery entry closes {fmt_dt(game.closes_at)}. After that we'll draw names, and you'll get an "
+        "email saying whether you got a spot or where you are on the waitlist.\n\n"
+        f"{game_details(game)}\n"
+        f"If you change your mind, you can remove your entry at {APP_URL}.\n\n{SIGN_OFF}"
     )
-    send_email(row["email"], f"Winter Hoopla - You have a spot for {fmt_day(session)}", body)
+    send_email(row["email"], f"Winter Hoopla - You're entered in the lottery for {fmt_day(game.date)}", body)
 
 
-CANCEL_PAYMENT_TEXT = {
-    "venmo": "Payment: you marked that you paid on Venmo. Annie will refund your payment as soon as she can.",
-    "zelle": "Payment: you marked that you paid on Zelle. Annie will refund your payment as soon as she can.",
-    "in_person": "Payment: you hadn't paid yet (you planned to pay in person), so there's nothing to refund.",
-    None: (
-        "Payment: no payment was marked on the signup form. If you already paid on Zelle, "
-        "Annie will refund your payment as soon as she can."
-    ),
-}
+def email_late(row: Dict, game: Game):
+    body = (
+        f"Hi {row['name']},\n\n"
+        f"Lottery entry for {game_name(game)} on {fmt_day(game.date)} closed {fmt_dt(game.closes_at)}, so you've been "
+        "added to the end of the waitlist. When the lottery results are out, we'll email you your waitlist "
+        "position. No payment is needed unless you get a spot.\n\n"
+        f"{game_details(game)}\n"
+        f"If you change your mind, you can remove yourself at {APP_URL}.\n\n{SIGN_OFF}"
+    )
+    send_email(row["email"], f"Winter Hoopla - Added to the waitlist for {fmt_day(game.date)}", body)
 
 
-def email_cancelled(row: Dict, session: date, was_on_roster: bool, promoted: List[Dict]):
+def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int] = None) -> bool:
+    """You're in / you're waitlisted. Keep in sync with result_email() in winter_hoopla_admin/admin_logic.py."""
+    if on_roster:
+        subject = f"Winter Hoopla - You're in for {fmt_day(game.date)}"
+        body = (
+            f"Hi {row['name']},\n\n"
+            f"You have a spot in {game_name(game)} on {fmt_day(game.date)}!\n\n"
+            f"{game_details(game)}\n"
+            f"{payment_options_text()}\n"
+            f"{cant_make_it_text()}\n"
+            f"See you on the field!\n{SIGN_OFF}"
+        )
+    else:
+        subject = f"Winter Hoopla - Waitlisted for {fmt_day(game.date)}"
+        body = (
+            f"Hi {row['name']},\n\n"
+            f"You're #{position} on the waitlist for {game_name(game)} on {fmt_day(game.date)}. "
+            "No payment is needed for now. If a spot opens up, we'll email you right away with payment options.\n\n"
+            f"{game_details(game)}\n"
+            f"If you no longer want a spot, please remove yourself from the waitlist at {APP_URL}.\n\n{SIGN_OFF}"
+        )
+    return send_email(row["email"], subject, body)
+
+
+def email_promoted(row: Dict, game: Game):
+    body = (
+        f"Hi {row['name']},\n\n"
+        f"A spot opened up and you've been moved off the waitlist. You now have a spot in "
+        f"{game_name(game)} on {fmt_day(game.date)}.\n\n"
+        f"{game_details(game)}\n"
+        f"{payment_options_text()}\n"
+        f"{cant_make_it_text()}\n"
+        f"See you on the field!\n{SIGN_OFF}"
+    )
+    send_email(row["email"], f"Winter Hoopla - You have a spot for {fmt_day(game.date)}", body)
+
+
+def email_withdrawn(row: Dict, game: Game):
+    body = (
+        f"Hi {row['name']},\n\n"
+        f"You've been removed from the lottery for {game_name(game)} on {fmt_day(game.date)}. "
+        "No payment was taken, so there's nothing to refund.\n\n"
+        f"Hope to see you another week!\n{SIGN_OFF}"
+    )
+    send_email(row["email"], f"Winter Hoopla - Removed from the lottery for {fmt_day(game.date)}", body)
+
+
+def email_cancelled(row: Dict, game: Game, was_on_roster: bool, promoted: List[Dict]):
     """Confirm a cancellation to the player. Dropouts from the roster also CC the organizer."""
-    label = GENDER_LABELS[row["gender_match"]]
     if was_on_roster:
         moved_up = ", ".join(p["name"] for p in promoted) or "No one (the spot is open)"
         body = (
             f"Hi {row['name']},\n\n"
-            f"Your cancellation for {fmt_day(session)} went through. You're no longer signed up.\n\n"
-            f"{CANCEL_PAYMENT_TEXT.get(row.get('payment_method'), CANCEL_PAYMENT_TEXT[None])}\n\n"
+            f"Your cancellation for {game_name(game)} on {fmt_day(game.date)} went through. You're no longer signed up.\n\n"
+            "Payment: if you already paid, Annie will refund your payment as soon as she can.\n\n"
             "Details:\n"
             f"Name: {row['name']}\n"
             f"Email: {row['email']}\n"
-            f"Gender match: {label}\n"
+            f"Game: {game.label}\n"
             f"Removed at: {fmt_dt(datetime.now(TZ))}\n"
             f"Moved up from the waitlist: {moved_up}\n\n"
-            "Hope to see you another week!\n- Annie\n\n(This is an automated email.)"
+            f"Hope to see you another week!\n{SIGN_OFF}"
         )
-        send_email(row["email"], f"Winter Hoopla - Cancellation confirmed for {fmt_day(session)}", body, cc=CONTACT_EMAIL)
+        send_email(row["email"], f"Winter Hoopla - Cancellation confirmed for {fmt_day(game.date)}", body, cc=CONTACT_EMAIL)
     else:
         body = (
             f"Hi {row['name']},\n\n"
-            f"You've been removed from the {label} waitlist for {fmt_day(session)}. No payment was taken, so there's nothing to refund.\n\n"
-            "Hope to see you another week!\n- Annie\n\n(This is an automated email.)"
+            f"You've been removed from the waitlist for {game_name(game)} on {fmt_day(game.date)}. "
+            "No payment was taken, so there's nothing to refund.\n\n"
+            f"Hope to see you another week!\n{SIGN_OFF}"
         )
-        send_email(row["email"], f"Winter Hoopla - Removed from the waitlist for {fmt_day(session)}", body)
+        send_email(row["email"], f"Winter Hoopla - Removed from the waitlist for {fmt_day(game.date)}", body)
 
 
 # ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
-def do_signup(session: date, name: str, email: str, gender_match: str, payment: Optional[str]) -> Tuple[bool, str]:
-    rows = load_rows(session)
-    if find_active(rows, email):
-        return False, "That email is already signed up for this week."
+def do_signup(game: Game, name: str, email: str, at: datetime) -> Tuple[bool, str]:
+    if find_active(load_rows(game), email):
+        return False, f"That email is already signed up for {game.label}."
+    values = {
+        "session_date": game.date.isoformat(),
+        "name": name.strip(),
+        "email": email.strip().lower(),
+        "gender_match": game.side,
+        "payment_method": None,
+    }
+    if os.getenv("HOOPLA_NOW"):  # local previews: record the pretend time so "late" works
+        values["created_at"] = at.isoformat()
     try:
-        inserted = (
-            get_db()
-            .table(TABLE)
-            .insert({
-                "session_date": session.isoformat(),
-                "name": name.strip(),
-                "email": email.strip().lower(),
-                "gender_match": gender_match,
-                "payment_method": payment,
-            })
-            .execute()
-        ).data[0]
+        inserted = get_db().table(TABLE).insert(values).execute().data[0]
     except Exception as e:
         if "duplicate" in str(e).lower() or "23505" in str(e):
-            return False, "That email is already signed up for this week."
+            return False, f"That email is already signed up for {game.label}."
         raise
 
-    roster, waitlist = build_roster(load_rows(session), session)
-    if any(s.row["id"] == inserted["id"] for s in roster):
-        email_status(inserted, session, True)
-        if payment is None:  # a spot opened up between loading the page and submitting
-            return True, f"Good news, a spot opened up and you're signed up! 🎉 Check your email for payment options."
-        return True, "You're signed up! 🎉"
-    position = waitlist_position(waitlist, inserted)
-    label = GENDER_LABELS[inserted["gender_match"]]
-    email_status(inserted, session, False, position)
-    return True, f"{label} spots are full, so you've been added to the {label} waitlist (#{position}). No payment needed unless a spot opens up."
+    state = game.state(at)
+    if state == "open":
+        email_entered(inserted, game)
+        return True, (f"You're entered in the lottery for {game.label}! 🎟️ We'll draw names after "
+                      f"{fmt_dt(game.closes_at)} and email you the result.")
+    if state == "closed":  # drawn or not, results aren't out: they hear their position at publish time
+        email_late(inserted, game)
+        return True, ("Lottery entry is closed, so you've been added to the end of the waitlist. "
+                      "We'll email you your position when results are out.")
+
+    # Results are already published: tell them where they landed right away.
+    roster, waitlist = build_roster(load_rows(game), game)
+    if any(r["id"] == inserted["id"] for r in roster):
+        if email_result(inserted, game, True):
+            mark_emailed(inserted)
+        return True, "A spot was open, so you're in! 🎉 Check your email for payment options."
+    position = next(i for i, r in enumerate(waitlist, 1) if r["id"] == inserted["id"])
+    if email_result(inserted, game, False, position):
+        mark_emailed(inserted)
+    return True, f"{game.label} is full, so you've been added to the waitlist (#{position}). No payment needed unless a spot opens up."
 
 
-def do_cancel(session: date, row: Dict) -> str:
-    before, _ = build_roster(load_rows(session), session)
-    before_ids = {s.row["id"] for s in before}
+def do_cancel(game: Game, row: Dict, at: datetime) -> str:
+    if game.state(at) != "published":  # before results are out nobody has a spot yet
+        get_db().table(TABLE).update({"cancelled_at": datetime.now(TZ).isoformat()}).eq("id", row["id"]).execute()
+        email_withdrawn(row, game)
+        return f"You've been removed from {game.label}. A confirmation email is on its way."
+
+    before, _ = build_roster(load_rows(game), game)
+    before_ids = {r["id"] for r in before}
     was_on_roster = row["id"] in before_ids
     get_db().table(TABLE).update({"cancelled_at": datetime.now(TZ).isoformat()}).eq("id", row["id"]).execute()
-    after, _ = build_roster(load_rows(session), session)
-    promoted = [s.row for s in after if s.row["id"] not in before_ids]
+    after, _ = build_roster(load_rows(game), game)
+    promoted = [r for r in after if r["id"] not in before_ids]
     for p in promoted:
-        email_promoted(p, session)
-    email_cancelled(row, session, was_on_roster, promoted)
+        email_promoted(p, game)
+    email_cancelled(row, game, was_on_roster, promoted)
     if not was_on_roster:
         return "You've been removed from the waitlist. A confirmation email is on its way."
     msg = "Your signup was removed. A confirmation email is on its way, and Annie will refund your payment as soon as she can if you already paid."
@@ -388,15 +459,17 @@ def do_cancel(session: date, row: Dict) -> str:
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
-def render_info(session: date):
+def render_info(games: List[Game]):
+    span = f"{games[0].date.strftime('%B %-d')} - {games[-1].date.strftime('%B %-d')}" if games else "TBD"
     st.markdown(
         f"""
-Session runs {SESSIONS[0].strftime('%B %-d')} - {SESSIONS[-1].strftime('%B %-d')}
+Session runs {span}
 
-- {spots_for(session, 'mmp')} MMP and {spots_for(session, 'wmp')} WMP spots this week, including organizers already on the roster. 2:2 gender match ratio.
+- Each week has a separate MMP game and WMP game, {TIME_LABEL}.
+- Signups open a week before each game and stay open for 24 hours. Then we draw a lottery: winners get a spot, and everyone else goes on the waitlist in random order. Everyone gets an email with their result.
+- Signed up late? You'll be added to the end of the waitlist.
 - We will use the full [USAG ruleset](https://usagoaltimate.org/full-rule-set), which includes **controlled contact**. See our [Winter Hoopla rules doc](https://docs.google.com/document/d/1A9NDz113Cw4qZQB8PA5RlyVzL57kmvZgU0tMvcKkz-w/edit?usp=sharing) for details.
 - Molded plastic or turf cleats are fine. Bring a light, a dark, and water.
-- The first 15-30 minutes may be dedicated to drills depending on interest.
 """
     )
 
@@ -404,6 +477,7 @@ Session runs {SESSIONS[0].strftime('%B %-d')} - {SESSIONS[-1].strftime('%B %-d')
 def render_payment_info():
     st.subheader("Payment")
     st.markdown(
+        "Only pay once you have a spot. Please pay before the session or with cash at the field.\n\n"
         "**Rates per night**\n"
         "* Community: \\$10-20\n"
         "* Standard: \\$20\n"
@@ -419,172 +493,164 @@ def render_payment_info():
     )
 
 
-def render_roster(session: date, roster: List[Spot], waitlist: List[Spot]):
-    mmp = [s for s in roster if s.side == "mmp"]
-    wmp = [s for s in roster if s.side == "wmp"]
-    st.subheader("Who's playing")
-    if ORGANIZER_NOTE:
-        st.caption(ORGANIZER_NOTE)
-
-    col1, col2 = st.columns(2)
-    for col, title, spots in ((col1, "MMP", mmp), (col2, "WMP", wmp)):
-        with col:
-            st.markdown(f"#### {title} ({len(spots)}/{spots_for(session, title.lower())})")
-            if spots:
-                st.markdown("\n".join(f"{i}. {s.row['name']}" for i, s in enumerate(spots, 1)))
-            else:
-                st.caption(f"No {title} players yet")
-            waiting = side_waitlist(waitlist, title.lower())
-            if waiting:
-                st.markdown(f"**{title} waitlist ({len(waiting)})**")
-                st.markdown("\n".join(f"{i}. {s.row['name']}" for i, s in enumerate(waiting, 1)))
-
-    if waitlist:
-        st.caption("When a spot opens, the next player on that side's waitlist is moved up and emailed.")
+def name_list(rows: List[Dict]) -> str:
+    return "\n".join(f"{i}. {r['name']}" for i, r in enumerate(rows, 1))
 
 
-def render_signup_form(session: date, roster: List[Spot]):
-    st.subheader("Sign up")
-
-    # Chosen outside the form so the page can react right away: payment is only
-    # asked for when this side still has open spots.
-    gm = st.radio(
-        "Gender match *",
-        options=list(GENDER_LABELS),
-        format_func=GENDER_LABELS.get,
-        index=None,
-        horizontal=True,
-        key="signup_gm",
-    )
-    spot_open = False
-    if gm:
-        label = GENDER_LABELS[gm]
-        open_spots = spots_for(session, gm) - sum(1 for s in roster if s.side == gm)
-        spot_open = open_spots > 0
-        if spot_open:
-            st.success(f"{open_spots} {label} spot{'s' if open_spots != 1 else ''} open.")
+def render_game(game: Game, rows: List[Dict], at: datetime):
+    st.markdown(f"#### {fmt_day(game.date)} · {GENDER_LABELS[game.side]}")
+    st.caption(f"{TIME_LABEL} · {game.spots} spots, organizers included")
+    state = game.state(at)
+    if state == "upcoming":
+        st.info(f"Lottery entry opens **{fmt_dt(game.opens_at)}** and closes **{fmt_dt(game.closes_at)}**.")
+        return
+    if state in ("open", "closed"):
+        if state == "open":
+            st.success(f"🎟️ Lottery entry is open until **{fmt_dt(game.closes_at)}**.")
         else:
-            st.info(
-                f"{label} spots are full, so you'll be added to the {label} waitlist. No payment needed now. "
-                "If a spot opens up, we'll email you with payment options."
-            )
+            st.info("Lottery entry is closed. Results will be emailed soon. You can still sign up: "
+                    "late signups go to the end of the waitlist.")
+        on_time = sorted((r for r in rows if not is_late(r, game)), key=lambda r: r["name"].lower())
+        late = sorted((r for r in rows if is_late(r, game)), key=lambda r: r["id"])
+        st.markdown(f"**{len(on_time)} entered**" + (f" · {len(late)} signed up late" if late else ""))
+        if on_time:
+            with st.expander("Who's entered (alphabetical)"):
+                st.markdown("\n".join(f"- {r['name']}" for r in on_time))
+        return
 
-    # Venmo is listed under Payment but isn't one of these choices.
-    payment_options = (["zelle"] if ZELLE_CONTACT else []) + ["in_person"]
-    with st.form("signup", clear_on_submit=False):
+    roster, waitlist = build_roster(rows, game)
+    st.markdown(f"**Playing ({len(roster)}/{game.spots})**")
+    st.markdown(name_list(roster) if roster else "_No one yet_")
+    if waitlist:
+        st.markdown(f"**Waitlist ({len(waitlist)})**")
+        st.markdown(name_list(waitlist))
+        if state == "published":
+            st.caption("When a spot opens, the next person on the waitlist is moved up and emailed.")
+
+
+def signup_hint(game: Game, rows: List[Dict], at: datetime) -> str:
+    state = game.state(at)
+    if state == "open":
+        return f"You'll be entered in the lottery. Names are drawn after {fmt_dt(game.closes_at)}, and everyone gets an email with their result."
+    if state == "closed":
+        return "Lottery entry is closed, so you'll be added to the end of the waitlist."
+    open_spots = game.spots - len(rows)
+    if open_spots > 0:
+        return f"{open_spots} spot{'s' if open_spots != 1 else ''} open, so you'll get a spot right away."
+    return "Spots are full, so you'll be added to the end of the waitlist. No payment needed unless a spot opens up."
+
+
+def render_signup_form(games: List[Game], rows_by_game: Dict[date, List[Dict]], at: datetime):
+    st.subheader("Sign up")
+    choices = [g for g in games if g.state(at) in ("open", "closed", "published")]
+    if not choices:
+        return
+    game = st.radio(
+        "Game *",
+        options=choices,
+        format_func=lambda g: f"{fmt_day(g.date)} · {GENDER_LABELS[g.side]}",
+        index=None if len(choices) > 1 else 0,
+        key=f"signup_game_{games[0].week}",
+    )
+    if game:
+        st.caption(signup_hint(game, rows_by_game[game.date], at))
+    with st.form(f"signup_{games[0].week}", clear_on_submit=False):
         c1, c2 = st.columns(2)
         name = c1.text_input("Full name *")
-        email = c2.text_input("Email *", help="Used to notify you if you're moved up from the waitlist.")
-        payment = None
-        if spot_open:
-            payment = st.radio("Payment *", options=payment_options, format_func=PAYMENT_LABELS.get, index=None)
-        commit = st.checkbox("I plan to attend and will remove my signup ASAP if I can't make it.")
-        submitted = st.form_submit_button("Join waitlist" if gm and not spot_open else "Sign up", type="primary")
+        email = c2.text_input("Email *", help="We email you your lottery result and any waitlist updates.")
+        commit = st.checkbox("I plan to attend if I get a spot, and will remove my signup ASAP if I can't make it.")
+        submitted = st.form_submit_button("Sign up", type="primary")
 
     if submitted:
         errors = []
+        if not game:
+            errors.append("Choose a game.")
         if not name.strip():
             errors.append("Enter your name.")
         if "@" not in email or "." not in email.split("@")[-1]:
             errors.append("Enter a valid email address.")
-        if not gm:
-            errors.append("Choose a gender match.")
-        if spot_open and not payment:
-            errors.append("Choose how you're paying.")
         if not commit:
             errors.append("Please confirm you plan to attend.")
         if errors:
             for e in errors:
                 st.error(e)
             return
-        ok, msg = do_signup(session, name, email, gm, payment)
+        ok, msg = do_signup(game, name, email, at)
         st.session_state["flash"] = ("success" if ok else "error", msg)
         st.rerun()
 
 
-def render_manage(session: date, rows: List[Dict], roster: List[Spot], waitlist: List[Spot]):
+def render_manage(games: List[Game], rows_by_game: Dict[date, List[Dict]], at: datetime):
     st.subheader("Can't make it?")
     st.write("Enter the email you signed up with to remove your signup or waitlist spot.")
-    email = st.text_input("Email", key="manage_email", label_visibility="collapsed", placeholder="your.email@example.com")
+    key = f"manage_email_{games[0].week}"
+    email = st.text_input("Email", key=key, label_visibility="collapsed", placeholder="your.email@example.com")
     if not email:
         return
-    row = find_active(rows, email)
-    if not row:
-        st.info("No signup found for that email this week.")
-        return
-    if any(s.row["id"] == row["id"] for s in roster):
-        st.success(f"{row['name']}, you're signed up as **{GENDER_LABELS[row['gender_match']]}**.")
-        st.caption("If you remove your signup, you'll get a confirmation email and Annie will refund your payment as soon as she can if you've already paid.")
-    else:
-        label = GENDER_LABELS[row["gender_match"]]
-        st.info(f"{row['name']}, you're #{waitlist_position(waitlist, row)} on the **{label}** waitlist.")
-    if st.button("Remove my signup", type="primary"):
-        st.session_state["flash"] = ("success", do_cancel(session, row))
-        st.session_state.pop("manage_email", None)
-        st.rerun()
-
-
-def render_past_week(session: date):
-    """Read-only final roster for a week that has already been played."""
-    week = SESSIONS.index(session) + 1
-    st.subheader(f"Week {week}: {fmt_day(session)}")
-    roster, _ = build_roster(load_rows(session), session)
-    col1, col2 = st.columns(2)
-    for col, side in ((col1, "mmp"), (col2, "wmp")):
-        names = [s.row["name"] for s in roster if s.side == side]
-        with col:
-            st.markdown(f"#### {side.upper()} ({len(names)})")
-            if names:
-                st.markdown("\n".join(f"{i}. {n}" for i, n in enumerate(names, 1)))
+    found = False
+    for game in games:
+        if game.state(at) in ("upcoming", "over"):
+            continue
+        rows = rows_by_game[game.date]
+        row = find_active(rows, email)
+        if not row:
+            continue
+        found = True
+        if game.state(at) == "published":
+            roster, waitlist = build_roster(rows, game)
+            if any(r["id"] == row["id"] for r in roster):
+                st.success(f"{row['name']}, you have a spot in **{game.label}** ({fmt_short(game.date)}).")
             else:
-                st.caption(f"No {side.upper()} players")
-    st.caption("Final roster for this week. This list is read-only.")
+                pos = next(i for i, r in enumerate(waitlist, 1) if r["id"] == row["id"])
+                st.info(f"{row['name']}, you're #{pos} on the **{game.label}** waitlist ({fmt_short(game.date)}).")
+        elif is_late(row, game):
+            st.info(f"{row['name']}, you're on the **{game.label}** waitlist ({fmt_short(game.date)}). "
+                    "Your position comes out with the lottery results.")
+        else:
+            st.info(f"{row['name']}, you're entered in the **{game.label}** lottery ({fmt_short(game.date)}).")
+        if st.button(f"Remove me from {game.label}", key=f"cancel_{row['id']}", type="primary"):
+            st.session_state["flash"] = ("success", do_cancel(game, row, at))
+            st.session_state.pop(key, None)
+            st.rerun()
+    if not found:
+        st.info("No signup found for that email this week.")
 
 
-def render_current_week(session: date, at: datetime):
-    opens = signup_opens_at(session)
-    if at < opens:
-        st.info(f"⏰ Signups for **{fmt_day(session)}** open **{fmt_dt(opens)}**. Check back then!")
-        st.write(f"Questions? Email {CONTACT_EMAIL}.")
-        return
-
+def render_week(week: List[Game], at: datetime):
     if "flash" in st.session_state:
         kind, msg = st.session_state.pop("flash")
         getattr(st, kind)(msg)
 
-    rows = load_rows(session)
-    roster, waitlist = build_roster(rows, session)
+    rows_by_game = {g.date: load_rows(g) for g in week}
+    cols = st.columns(len(week))
+    for col, game in zip(cols, week):
+        with col:
+            render_game(game, rows_by_game[game.date], at)
 
-    st.warning(
-        "If you need to cancel, remove your signup as soon as possible so somebody on the waitlist can join."
-    )
-    st.caption(
-        "If <6 WMP sign up on a given week, MMP may be moved off the waitlist and we will play with no "
-        "prescribed ratio. Anyone who is moved up from the waitlist will be notified by email by Monday."
-    )
-
-    render_roster(session, roster, waitlist)
+    if all(g.state(at) in ("upcoming", "over") for g in week):
+        return
     st.divider()
-
     left, right = st.columns([3, 2], gap="large")
     with left:
-        render_signup_form(session, roster)
+        render_signup_form(week, rows_by_game, at)
         st.divider()
-        render_manage(session, rows, roster, waitlist)
+        render_manage(week, rows_by_game, at)
     with right:
         render_payment_info()
         st.image("Zelle_QR.png", caption="Zelle QR code", width=220)
 
-    st.divider()
-    st.caption(f"Questions or feedback? Email {CONTACT_EMAIL}.")
-
 
 def main():
-    st.set_page_config(page_title="Mixed Winter Hoopla", page_icon=drive_image(FAVICON_DRIVE_ID) or "🥏", layout="wide")
+    st.set_page_config(page_title="Winter Hoopla", page_icon=drive_image(FAVICON_DRIVE_ID) or "🥏", layout="wide")
 
     at = now()
-    session = current_session(at)
-    past = [s for s in reversed(SESSIONS) if session_ends_at(s) <= at]  # most recent first
+    games = load_games()
+    weeks = group_weeks(games)
+    active = [w for w in weeks if min(g.opens_at for g in w) <= at < max(g.ends_at for g in w)]
+    # A week whose lottery is open comes first: that's where people land from the signup email.
+    active.sort(key=lambda w: (not any(g.state(at) == "open" for g in w), w[0].date))
+    upcoming = [w for w in weeks if at < min(g.opens_at for g in w)]
+    past = [w for w in reversed(weeks) if max(g.ends_at for g in w) <= at]
 
     logo = drive_image(LOGO_DRIVE_ID)
     if logo:
@@ -594,30 +660,28 @@ def main():
         header_col = st.container()
 
     with header_col:
-        st.title("Session 1 (Mixed)" if logo else SEASON_TITLE)
-        if session is None:
-            st.success("That's a wrap on Session 1 Mixed — thanks for playing! 🥏")
-            st.write(f"Questions or want updates on Session 2? Email {CONTACT_EMAIL}.")
-        else:
-            week = SESSIONS.index(session) + 1
-            st.subheader(f"Week {week} of {NUM_SESSIONS}: {fmt_day(session)}, {TIME_LABEL}")
-            render_info(session)
+        st.title(SESSION_LABEL if logo else SEASON_TITLE)
+        if not games:
+            st.info(f"The {SESSION_LABEL} schedule is coming soon. Questions? Email {CONTACT_EMAIL}.")
+            return
+        if not active and not upcoming:
+            st.success(f"That's a wrap on {SESSION_LABEL}. Thanks for playing! 🥏")
+        render_info(games)
+        if upcoming:
+            nxt = upcoming[0]
+            st.info(f"⏰ Signups for **{week_label(nxt)}** open **{fmt_dt(min(g.opens_at for g in nxt))}**.")
     st.divider()
 
-    labels = (["This week"] if session else []) + [
-        f"Week {SESSIONS.index(s) + 1} · {s.strftime('%b')} {s.day}" for s in past
-    ]
-    if not labels:
+    shown = active + past
+    if not shown:
+        st.caption(f"Questions or feedback? Email {CONTACT_EMAIL}.")
         return
-    tabs = st.tabs(labels)
-    offset = 0
-    if session:
-        with tabs[0]:
-            render_current_week(session, at)
-        offset = 1
-    for tab, s in zip(tabs[offset:], past):
+    tabs = st.tabs([week_label(w) for w in shown])
+    for tab, week in zip(tabs, shown):
         with tab:
-            render_past_week(s)
+            render_week(week, at)
+    st.divider()
+    st.caption(f"Questions or feedback? Email {CONTACT_EMAIL}.")
 
 
 if __name__ == "__main__":

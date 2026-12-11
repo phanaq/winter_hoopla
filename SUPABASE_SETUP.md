@@ -22,15 +22,39 @@ The table has Row Level Security enabled with no policies, so the public/anon ke
 can't read player emails. The Streamlit app runs server-side, so the secret key is
 never sent to browsers.
 
-## How signups work
+## How signups work (Session 2: weekly lottery)
 
-- One row per player per Monday (`session_date`). Cancelling sets `cancelled_at`.
-- The roster is computed in signup order: 12 MMP + 12 WMP spots, organizers included (`SPOTS` in `app.py`). Everyone else
-  is on the waitlist, and when someone
-  cancels, newly rostered players are emailed.
-- Signups for each Monday open the Friday before at 5pm Central (`SIGNUP_OPEN_*` in `app.py`).
-- `payment_method` is what the player selected (venmo / zelle / in_person). Tick
-  `paid_verified` in the Table Editor once you've seen the payment.
+- The schedule lives in the `games` table: one row per game date (Monday MMP, Tuesday WMP), with
+  its signup window (`opens_at` / `closes_at`, normally Monday 8pm for 24 hours, a week ahead) and
+  `spots` (organizers included). Add and edit games on the admin app's **Lottery** page.
+- While entry is open, players sign up on the site with no payment question. The site shows only
+  how many have entered.
+- After entry closes, the organizer clicks **Draw** in the admin app. That writes
+  `signups.lottery_rank` (locked-in organizers first, then everyone else at random). The order stays
+  private: the organizer can move or remove people, then **Publish & email**, which sets
+  `games.published_at`, shows the roster and waitlist on the site and emails everyone their result.
+  `result_emailed_at` records who has been emailed, so publishing or resending never double-sends.
+- The roster and waitlist are ordered by `lottery_rank` (unranked last), then `id`. People who sign
+  up after entry closes have no rank, so they join the end of the waitlist. Session 1 rows have no
+  rank, so they keep their signup order.
+- After publishing, cancelling on the site moves the next person up and emails them, as before.
+- Payment is on the honor system: pay before the session or in cash at the field.
+
+## Testing with the test project
+
+Point `.streamlit/secrets.toml` (here and in `winter_hoopla_admin`) at the **test** Supabase
+project and set `test_recipient` under `[email]`, so every email goes to that address with the real
+recipient in the subject. Run every file in `supabase/migrations/` in the test project's SQL Editor
+(not `supabase db push`, which is linked to the real project). Then:
+
+```bash
+.venv/bin/python scripts/seed_test_data.py --reset   # fake games and players; refuses the real project
+.venv/bin/streamlit run app.py
+```
+
+```bash
+HOOPLA_NOW="2027-01-05 21:00" .venv/bin/streamlit run app.py   # view the site at another time
+```
 
 ## Handy queries (SQL editor)
 
@@ -39,7 +63,7 @@ never sent to browsers.
 select name, email, gender_match, payment_method, paid_verified, created_at
 from signups
 where session_date = '2026-11-16' and cancelled_at is null
-order by created_at, id;
+order by lottery_rank nulls last, id;
 ```
 
 ## Previewing other times locally
