@@ -41,6 +41,7 @@ SIGNUP_OPEN_TIME = time(17, 0)
 # Weeks whose signups open at a different time than the usual Friday 5pm.
 SIGNUP_OPEN_OVERRIDES = {
     date(2026, 11, 16): datetime(2026, 11, 11, 0, 0, tzinfo=TZ),  # week 1 opened early
+    date(2026, 12, 28): datetime(2026, 12, 22, 9, 0, tzinfo=TZ),  # week 7: Friday is Christmas Day
 }
 
 VENMO_HANDLE = "aphan"
