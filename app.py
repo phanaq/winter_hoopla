@@ -2,7 +2,7 @@ import os
 import re
 import smtplib
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from email.mime.text import MIMEText
 from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -132,6 +132,10 @@ class Game:
         return f"{self.date.strftime('%A')} {GENDER_LABELS[self.side]}"
 
     @property
+    def starts_at(self) -> datetime:
+        return datetime.combine(self.date, SESSION_TIMES[self.side][0], TZ)
+
+    @property
     def ends_at(self) -> datetime:
         return datetime.combine(self.date, SESSION_TIMES[self.side][1], TZ)
 
@@ -184,14 +188,6 @@ def load_games() -> List[Game]:
     ]
 
 
-def group_weeks(games: List[Game]) -> List[List[Game]]:
-    """One entry per night, each with that night's sessions in order."""
-    weeks: Dict[date, List[Game]] = {}
-    for g in games:
-        weeks.setdefault(g.date, []).append(g)
-    return [sorted(weeks[k], key=lambda g: g.sort_key) for k in sorted(weeks)]
-
-
 def fmt_day(d: date) -> str:
     return d.strftime("%A, %B ") + str(d.day)
 
@@ -203,10 +199,6 @@ def fmt_short(d: date) -> str:
 def fmt_dt(dt: datetime) -> str:
     dt = dt.astimezone(TZ)
     return dt.strftime("%A, %B ") + str(dt.day) + dt.strftime(" at %-I:%M%p").lower()
-
-
-def week_label(week: List[Game]) -> str:
-    return " / ".join(fmt_short(d) for d in sorted({g.date for g in week}))
 
 
 # ---------------------------------------------------------------------------
@@ -221,13 +213,6 @@ def roster_order(row: Dict) -> Tuple:
 def build_roster(rows: List[Dict], game: Game) -> Tuple[List[Dict], List[Dict]]:
     ordered = sorted(rows, key=roster_order)
     return ordered[: game.spots], ordered[game.spots:]
-
-
-def is_late(row: Dict, game: Game) -> bool:
-    if row.get("lottery_locked"):  # organizers added by hand are never "late"
-        return False
-    created = parse_ts(row.get("created_at"))
-    return bool(created and created >= game.closes_at)
 
 
 ROW_COLUMNS = ("id,name,email,session_date,gender_match,payment_method,created_at,"
@@ -277,6 +262,22 @@ def load_rows(game: Game) -> List[Dict]:
 def find_active(rows: List[Dict], email: str) -> Optional[Dict]:
     email = email.strip().lower()
     return next((r for r in rows if r["email"].lower() == email), None)
+
+
+def load_profile(games: List[Game], email: str) -> Optional[Dict]:
+    """Name and session from this email's latest signup this season (a dropped one still counts), or None if new."""
+    rows = (
+        get_db()
+        .table(TABLE)
+        .select("id,name,gender_match,cancelled_at")
+        .eq("email", email.strip().lower())
+        .in_("session_date", sorted({g.date.isoformat() for g in games}))
+        .execute()
+    ).data or []
+    if not rows:
+        return None
+    latest = max(rows, key=lambda r: (r["cancelled_at"] is None, r["id"]))
+    return {"name": latest["name"], "side": latest["gender_match"]}
 
 
 def signed_up_that_night(game: Game, email: str) -> Optional[Dict]:
@@ -363,7 +364,7 @@ def cant_make_it_text() -> str:
 
 
 def email_entered(name: str, email: str, games: List[Game]):
-    """One confirmation for every lottery entered together."""
+    """Sent the first time someone enters. After that the site shows their weeks, so there's no email per click."""
     side = GENDER_LABELS[games[0].side]
     weeks = "\n".join(f"- {fmt_day(g.date)}, {g.time_label} (results {fmt_dt(g.results_at)})" for g in games)
     body = (
@@ -373,22 +374,11 @@ def email_entered(name: str, email: str, games: List[Game]):
         "We draw each week's lottery the Friday before. You'll get an email each time saying whether you have a "
         "spot or are on the waitlist. When you signed up has no bearing on your chances, and no payment is needed "
         "unless you get a spot.\n\n"
-        f"To add weeks or remove any you can't make, go to {APP_URL}.\n\n{SIGN_OFF}"
+        f"You can add or drop weeks any time at {APP_URL}. Enter this email address there to see the weeks you're "
+        f"signed up for. We won't email you about each week you add.\n\n{SIGN_OFF}"
     )
     n = len(games)
     send_email(email, f"Winter Hoopla - You're entered in {n} {side} {'lottery' if n == 1 else 'lotteries'}", body)
-
-
-def email_late(row: Dict, game: Game):
-    body = (
-        f"Hi {row['name']},\n\n"
-        f"Lottery entry for {game_name(game)} on {fmt_day(game.date)} closed {fmt_dt(game.closes_at)}, so you've been "
-        f"added to the end of the waitlist. Results come out {fmt_dt(game.results_at)}, and we'll email you your "
-        "waitlist position then. No payment is needed unless you get a spot.\n\n"
-        f"{game_details(game)}\n"
-        f"If you change your mind, you can remove yourself at {APP_URL}.\n\n{SIGN_OFF}"
-    )
-    send_email(row["email"], f"Winter Hoopla - Added to the waitlist for {fmt_day(game.date)}", body)
 
 
 def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int] = None) -> bool:
@@ -470,38 +460,28 @@ def email_cancelled(row: Dict, game: Game, was_on_roster: bool, promoted: List[D
 # ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
-def do_enter(games: List[Game], name: str, email: str, at: datetime) -> Tuple[str, str]:
-    """Enter the lottery for several nights at once. Nights this email already has are skipped."""
+def do_enter(games: List[Game], name: str, email: str, at: datetime) -> Optional[str]:
+    """Enter one or more open lotteries. Returns an error message, or None if it worked."""
     email = email.strip().lower()
-    taken = {
-        r["session_date"]
-        for r in get_db().table(TABLE).select("session_date").eq("email", email)
-        .in_("session_date", [g.date.isoformat() for g in games]).is_("cancelled_at", "null").execute().data or []
-    }
-    new = [g for g in games if g.date.isoformat() not in taken]
-    skipped = [g for g in games if g.date.isoformat() in taken]
-    note = (f"You were already signed up for {', '.join(fmt_short(g.date) for g in skipped)}, so nothing changed there. "
-            "You can sign up for one session per night.") if skipped else ""
-    if not new:
-        return "error", note
+    first_time = load_profile(load_games(), email) is None
     values = [{
         "session_date": g.date.isoformat(), "name": name.strip(), "email": email,
         "gender_match": g.side, "payment_method": None,
         **({"created_at": at.isoformat()} if os.getenv("HOOPLA_NOW") else {}),
-    } for g in new]
+    } for g in games]
     try:
         get_db().table(TABLE).insert(values).execute()  # one insert: all or nothing
     except Exception as e:
         if "duplicate" in str(e).lower() or "23505" in str(e):
-            return "error", "That email was just signed up for one of these nights. Please check your signups and try again."
+            return "You're already signed up for a session that night. This page now shows your latest signups."
         raise
-    email_entered(name.strip(), email, new)
-    msg = (f"You're in the {GENDER_LABELS[new[0].side]} lottery for {', '.join(fmt_short(g.date) for g in new)}! "
-           "We'll email you each week's result the Friday before.")
-    return "success", f"{msg} {note}".strip()
+    if first_time:
+        email_entered(name.strip(), email, games)
+    return None
 
 
 def do_signup(game: Game, name: str, email: str, at: datetime) -> Tuple[bool, str]:
+    """Sign up once results are out: an open spot if there is one, otherwise the waitlist."""
     existing = signed_up_that_night(game, email)
     if existing:
         side = GENDER_LABELS[existing["gender_match"]]
@@ -523,32 +503,27 @@ def do_signup(game: Game, name: str, email: str, at: datetime) -> Tuple[bool, st
             return False, f"That email is already signed up for a session on {fmt_day(game.date)}."
         raise
 
-    state = game.state(at)
-    if state == "open":  # normally entered through do_enter
-        email_entered(inserted["name"], inserted["email"], [game])
-        return True, f"You're entered in the lottery for {game.label}! Results are out {fmt_dt(game.results_at)}."
-    if state == "closed":  # drawn or not, results aren't out: they hear their position at publish time
-        email_late(inserted, game)
-        return True, ("Lottery entry is closed, so you've been added to the end of the waitlist. "
-                      "We'll email you your position when results are out.")
-
-    # Results are already published: tell them where they landed right away.
     roster, waitlist = build_roster(load_rows(game), game)
     if any(r["id"] == inserted["id"] for r in roster):
         if email_result(inserted, game, True):
             mark_emailed(inserted)
-        return True, "A spot was open, so you're in! 🎉 Check your email for payment options."
+        return True, "A spot was open, so you're in! Check your email for payment options."
     position = next(i for i, r in enumerate(waitlist, 1) if r["id"] == inserted["id"])
     if email_result(inserted, game, False, position):
         mark_emailed(inserted)
-    return True, f"{game.label} is full, so you've been added to the waitlist (#{position}). No payment needed unless a spot opens up."
+    return True, f"You're #{position} on the waitlist. No payment is needed unless a spot opens up."
+
+
+def switch_lottery(game: Game, row: Dict):
+    """Move an entry to the other session the same night, while that lottery is open."""
+    get_db().table(TABLE).update({"gender_match": game.side}).eq("id", row["id"]).execute()
 
 
 def do_cancel(game: Game, row: Dict, at: datetime) -> str:
     if game.state(at) != "published":  # before results are out nobody has a spot yet
         get_db().table(TABLE).update({"cancelled_at": datetime.now(TZ).isoformat()}).eq("id", row["id"]).execute()
         email_withdrawn(row, game)
-        return f"You've been removed from {game.label}. A confirmation email is on its way."
+        return "You've been taken out of this lottery."
 
     before, _ = build_roster(load_rows(game), game)
     before_ids = {r["id"] for r in before}
@@ -571,17 +546,19 @@ def do_cancel(game: Game, row: Dict, at: datetime) -> str:
 # UI
 # ---------------------------------------------------------------------------
 PAGE_STYLE = """<style>
-.st-key-lottery_box {
+.st-key-entry_box {
     background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0; padding: 1.5rem;
 }
-.st-key-lottery_box h2 { font-size: 2.1rem; padding-top: 0; }
-.st-key-lottery_box input { background: #FFFFFF; }
-.st-key-lottery_box [data-baseweb="input"], .st-key-lottery_box [data-baseweb="base-input"] { background: #FFFFFF; }
+.st-key-entry_box h2 { font-size: 2.1rem; padding-top: 0; }
+.st-key-entry_box input { background: #FFFFFF; }
+.st-key-entry_box [data-baseweb="input"], .st-key-entry_box [data-baseweb="base-input"] { background: #FFFFFF; }
+[class*="st-key-week_"] { border-radius: 0; }
+[class*="st-key-week_in_"] { border-left: 6px solid #2E8B57; }
 @media (max-width: 640px) {
     .block-container { padding-top: 3.5rem; }
     .st-key-logo { max-width: 110px; }
-    .st-key-lottery_box { padding: 1.1rem; }
-    .st-key-lottery_box h2 { font-size: 1.8rem; }
+    .st-key-entry_box { padding: 1.1rem; }
+    .st-key-entry_box h2 { font-size: 1.8rem; }
 }
 </style>"""
 
@@ -638,188 +615,188 @@ def render_payment_info():
     st.image("Zelle_QR.png", caption="Zelle QR code", width=220)
 
 
-def name_list(rows: List[Dict]) -> str:
-    return "\n".join(f"{i}. {r['name']}" for i, r in enumerate(rows, 1))
+def name_list(rows: List[Dict], me: Optional[Dict]) -> str:
+    return "\n".join(f"{i}. **{r['name']} (you)**" if me and r["id"] == me["id"] else f"{i}. {r['name']}"
+                     for i, r in enumerate(rows, 1))
 
 
-def render_game(game: Game, rows: List[Dict], at: datetime):
-    st.markdown(f"#### {fmt_day(game.date)} · {GENDER_LABELS[game.side]}")
-    st.caption(f"{game.time_label} · {game.spots} spots, organizers included")
+def side_option(side: str) -> str:
+    return f"{GENDER_LABELS[side]} ({TIME_LABELS[side]})"
+
+
+def sign_in(email: str, name: str, side: str):
+    st.session_state["user"] = {"email": email, "name": name, "side": side}
+    st.session_state.pop("new_email", None)
+    st.rerun()
+
+
+def render_email_step(games: List[Game]):
+    st.header("Sign up or check your weeks")
+    with st.form("email_step", border=False):
+        email = st.text_input("Enter your email", placeholder="your.email@example.com", autocomplete="email")
+        submitted = st.form_submit_button("Continue", type="primary", width="stretch")
+    if not submitted:
+        return
+    email = email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1] or " " in email:
+        st.error("Enter a valid email address.")
+        return
+    profile = load_profile(games, email)
+    if profile:
+        sign_in(email, profile["name"], profile["side"])
+    st.session_state["new_email"] = email
+    st.rerun()
+
+
+def render_new_player_step(email: str):
+    st.header("Welcome! Tell us who you are")
+    st.markdown(f"`{email}` isn't signed up for any weeks yet. We'll send your lottery results there, "
+                "so check that it's right.")
+    with st.form("new_player_step", border=False):
+        name = st.text_input("Full name", autocomplete="name")
+        side = st.radio("Which session do you want to play in?", ["wmp", "mmp"], index=None, format_func=side_option)
+        submitted = st.form_submit_button("See the weeks", type="primary", width="stretch")
+    if st.button("Use a different email"):
+        st.session_state.pop("new_email", None)
+        st.rerun()
+    if submitted:
+        errors = ([] if name.strip() else ["Enter your name."]) + ([] if side else ["Choose WMP or MMP."])
+        for e in errors:
+            st.error(e)
+        if not errors:
+            sign_in(email, name.strip(), side)
+
+
+def act(game: Optional[Game], kind: str, msg: Optional[str]):
+    """Show a message on that week's card (or above the weeks), then reload with fresh signups."""
+    st.session_state["flash"] = (game.date if game else None, kind, msg) if msg else None
+    st.session_state.pop("confirm", None)
+    st.rerun()
+
+
+def show_flash(where: Optional[date]):
+    flash = st.session_state.get("flash")
+    if flash and flash[0] == where:
+        getattr(st, flash[1])(flash[2])
+        st.session_state["flash"] = None
+
+
+def render_card(game: Game, rows_by_game: Dict[Tuple[date, str], List[Dict]], user: Dict,
+                at: datetime, other_open: bool):
+    """One week: whether you're signed up, what happens next, and a button to join or leave."""
     state = game.state(at)
-    if state == "upcoming":
-        st.info(f"Lottery entry opens **{fmt_dt(game.opens_at)}** and closes **{fmt_dt(game.closes_at)}**.")
-        return
-    if state in ("open", "closed"):
-        if state == "open":
-            st.success(f"Lottery open until **{fmt_dt(game.closes_at)}**. Results at "
-                       f"{game.results_at.strftime('%-I%p').lower()} that day.")
-        else:
-            st.info(f"Lottery entry is closed. Results come out **{fmt_dt(game.results_at)}**. You can still sign up: "
-                    "late signups go to the end of the waitlist.")
-        return
+    rows = rows_by_game[game.key]
+    me = find_active(rows, user["email"])
+    other_side = "mmp" if game.side == "wmp" else "wmp"
+    other = None if me else find_active(rows_by_game.get((game.date, other_side), []), user["email"])
+    roster, waitlist = build_roster(rows, game) if game.published_at else ([], [])
+    has_spot = bool(me) and any(r["id"] == me["id"] for r in roster)
+    position = next((i for i, r in enumerate(waitlist, 1) if me and r["id"] == me["id"]), None)
+    results_time = game.results_at.strftime("%-I%p").lower()
 
-    if not game.published_at:  # the game's date passed without results: the order was never made public
-        st.caption("Results weren't published for this session.")
-        return
+    if other:
+        status = f":orange-badge[You're signed up for {GENDER_LABELS[other_side]} this night]"
+    elif state == "published":
+        status = (":green-badge[✓ You have a spot]" if has_spot else
+                  f":orange-badge[You're #{position} on the waitlist]" if me else ":gray-badge[Not signed up]")
+    elif state == "upcoming":
+        status = ""
+    else:
+        status = ":green-badge[✓ You're in the lottery]" if me else ":gray-badge[Not signed up]"
 
-    roster, waitlist = build_roster(rows, game)
-    st.markdown(f"**Playing ({len(roster)}/{game.spots})**")
-    st.markdown(name_list(roster) if roster else "_No one yet_")
-    if waitlist:
-        st.markdown(f"**Waitlist ({len(waitlist)})**")
-        st.markdown(name_list(waitlist))
+    with st.container(border=True, key=f"week_{'in' if me else 'out'}_{game.date}"):
+        info, action = st.columns([3, 1], vertical_alignment="center")
+        with info:
+            st.markdown(f"#### {fmt_day(game.date)}\n{status}")
+            if state == "upcoming":
+                st.markdown(f"Lottery opens {fmt_dt(game.opens_at)}.")
+            elif state == "open":
+                st.markdown(f"Lottery closes **{fmt_dt(game.closes_at)}**. Results at {results_time} that day.")
+            elif state == "closed":
+                if at < game.results_at:
+                    st.info(f"The lottery is being processed. Check back at {results_time}"
+                            + ("." if at.date() == game.results_at.date() else f" on {fmt_day(game.results_at.date())}."))
+                else:
+                    st.info("The lottery is still being processed. Results are coming soon, so check back shortly.")
+        with action:
+            if state == "open":
+                if me:
+                    if st.button("Remove me", key=f"leave_{game.date}", width="stretch"):
+                        act(game, "info", do_cancel(game, me, at))
+                elif other:  # only while both lotteries are open: after that they may hold a real spot
+                    if other_open and st.button(f"Switch to {GENDER_LABELS[game.side]}", key=f"switch_{game.date}", width="stretch"):
+                        switch_lottery(game, other)
+                        act(None, "success", None)
+                elif st.button("Sign up", key=f"enter_{game.date}", type="primary", width="stretch"):
+                    act(game, "error", do_enter([game], user["name"], user["email"], at))
+            elif state == "published" and at < game.starts_at and not other:
+                if me:
+                    if st.button("Remove me", key=f"drop_{game.date}", width="stretch"):
+                        st.session_state["confirm"] = me["id"]
+                else:
+                    label = "Sign up" if len(roster) < game.spots else "Join waitlist"
+                    if st.button(label, key=f"join_{game.date}", type="primary", width="stretch"):
+                        ok, msg = do_signup(game, user["name"], user["email"], at)
+                        act(game, "success" if ok else "error", msg)
+        show_flash(game.date)
+
+        if state == "published" and me and at < game.starts_at and st.session_state.get("confirm") == me["id"]:
+            st.warning("Give up your spot? It goes to the next person on the waitlist right away." if has_spot
+                       else "Leave the waitlist? You'll lose your place in line.")
+            yes, no = st.columns(2)
+            if yes.button("Yes, remove me", key=f"yes_{game.date}", type="primary", width="stretch"):
+                act(game, "success", do_cancel(game, me, at))
+            if no.button("Never mind", key=f"no_{game.date}", width="stretch"):
+                act(game, "info", None)
         if state == "published":
-            st.caption("When a spot opens, the next person on the waitlist is moved up and emailed.")
+            render_names(game, roster, waitlist, me)
 
 
-def signup_hint(game: Game, rows: List[Dict], at: datetime) -> str:
-    state = game.state(at)
-    if state == "closed":
-        return "Lottery entry is closed, so you'll be added to the end of the waitlist."
-    open_spots = game.spots - len(rows)
-    if open_spots > 0:
-        return f"{open_spots} spot{'s' if open_spots != 1 else ''} open, so you'll get a spot right away."
-    return "Spots are full, so you'll be added to the end of the waitlist. No payment needed unless a spot opens up."
+def render_names(game: Game, roster: List[Dict], waitlist: List[Dict], me: Optional[Dict]):
+    playing, waiting = st.columns(2)
+    playing.markdown(f"**Playing ({len(roster)}/{game.spots})**\n\n{name_list(roster, me) or '_No one yet_'}")
+    if waitlist:
+        waiting.markdown(f"**Waitlist ({len(waitlist)})**\n\n{name_list(waitlist, me)}")
 
 
-def signup_errors(name: str, email: str, commit: bool) -> List[str]:
-    errors = []
-    if not name.strip():
-        errors.append("Enter your name.")
-    if "@" not in email or "." not in email.split("@")[-1]:
-        errors.append("Enter a valid email address.")
-    if not commit:
-        errors.append("Please confirm you plan to attend.")
-    return errors
+def render_weeks(games: List[Game], user: Dict, at: datetime):
+    side = user["side"]
+    other_side = "mmp" if side == "wmp" else "wmp"
+    mine = sorted((g for g in games if g.side == side), key=lambda g: g.date)
+    current = [g for g in mine if g.state(at) != "over"]
+    past = [g for g in reversed(mine) if g.state(at) == "over" and g.published_at]
+    rows_by_game = load_all_rows(games)
 
-
-def render_lottery_form(games: List[Game], at: datetime):
-    """Enter the lottery for as many weeks as you like."""
-    st.header("Enter the lottery")
-    open_games = [g for g in games if g.state(at) == "open"]
-    if not open_games:
-        st.write("No lotteries are open right now. Pick a week below to join its waitlist.")
-        return
-    st.markdown("Pick every week you can play and enter them all at once. Each week's lottery closes at noon the Friday before.")
-    side = st.radio("Which session? *", ["wmp", "mmp"], index=None, horizontal=True, key="lottery_side",
-                    format_func=lambda x: f"{GENDER_LABELS[x]} ({TIME_LABELS[x]})")
-    if not side:
-        st.caption("Pick a session to see the weeks you can enter.")
-        return
-    nights = [g for g in open_games if g.side == side]
-    if not nights:
-        st.write(f"No {GENDER_LABELS[side]} lotteries are open right now.")
-        return
-    version = st.session_state.get("lottery_v", 0)  # new keys after each entry, so the form starts empty
-    keys = {g.key: f"night_{side}_{g.date}_{version}" for g in nights}
-
-    def tick_all():
-        for k in keys.values():
-            st.session_state[k] = True
-
-    st.markdown("**Which weeks are you available?** *")
-    st.button("Select all weeks", on_click=tick_all, key=f"all_{side}_{version}")
-    with st.form(f"lottery_{side}_{version}", border=False):
-        cols = st.columns(3)
-        for i, g in enumerate(nights):
-            cols[i * 3 // len(nights)].checkbox(fmt_short(g.date), key=keys[g.key])
-        c1, c2 = st.columns(2)
-        name = c1.text_input("Full name *")
-        email = c2.text_input("Email *", help="We email you your lottery results and any waitlist updates.")
-        commit = st.checkbox("I plan to attend if I get a spot, and will remove my signup ASAP if I can't make it.")
-        submitted = st.form_submit_button("Enter the lottery", type="primary", width="stretch")
-    if submitted:
-        chosen = [g for g in nights if st.session_state.get(keys[g.key])]
-        errors = ([] if chosen else ["Choose at least one week."]) + signup_errors(name, email, commit)
-        if errors:
-            for e in errors:
-                st.error(e)
-            return
-        kind, msg = do_enter(chosen, name, email, at)
-        st.session_state["flash"] = (kind, msg)
-        if kind == "success":
-            st.session_state["lottery_v"] = version + 1
-        st.rerun()
-
-
-def render_late_form(week: List[Game], rows_by_game: Dict[Tuple[date, str], List[Dict]], at: datetime):
-    """Sign up for a week whose lottery has closed: an open spot if there is one, otherwise the waitlist."""
-    choices = [g for g in week if g.state(at) in ("closed", "published")]
-    if not choices:
-        return
-    st.divider()
-    st.subheader(f"Sign up for {fmt_short(week[0].date)}")
-    wk = week[0].date
-    game = st.radio(
-        "Session *",
-        options=choices,
-        format_func=lambda g: f"{GENDER_LABELS[g.side]} ({g.time_label})",
-        index=None if len(choices) > 1 else 0,
-        horizontal=True,
-        key=f"signup_game_{wk}",
-    )
-    if game:
-        st.caption(signup_hint(game, rows_by_game[game.key], at))
-    with st.form(f"signup_{wk}", clear_on_submit=False):
-        c1, c2 = st.columns(2)
-        name = c1.text_input("Full name *")
-        email = c2.text_input("Email *", help="We email you any waitlist updates.")
-        commit = st.checkbox("I plan to attend if I get a spot, and will remove my signup ASAP if I can't make it.")
-        submitted = st.form_submit_button("Sign up", type="primary")
-    if submitted:
-        errors = ([] if game else ["Choose a session."]) + signup_errors(name, email, commit)
-        if errors:
-            for e in errors:
-                st.error(e)
-            return
-        ok, msg = do_signup(game, name, email, at)
-        st.session_state["flash"] = ("success" if ok else "error", msg)
-        st.rerun()
-
-
-def render_manage(games: List[Game], rows_by_game: Dict[Tuple[date, str], List[Dict]], at: datetime):
-    st.subheader("Check or remove your signups")
-    st.write("Enter the email you signed up with to see your lottery entries, spots and waitlist positions, "
-             "or to drop a week you can't make.")
-    key = "manage_email"
-    email = st.text_input("Email", key=key, label_visibility="collapsed", placeholder="your.email@example.com")
-    if not email:
-        return
-    found = False
-    for game in games:
-        if game.state(at) in ("upcoming", "over"):
-            continue
-        rows = rows_by_game[game.key]
-        row = find_active(rows, email)
-        if not row:
-            continue
-        found = True
-        if game.state(at) == "published":
-            roster, waitlist = build_roster(rows, game)
-            if any(r["id"] == row["id"] for r in roster):
-                st.success(f"{row['name']}, you have a spot in **{game.label}** ({fmt_short(game.date)}).")
-            else:
-                pos = next(i for i, r in enumerate(waitlist, 1) if r["id"] == row["id"])
-                st.info(f"{row['name']}, you're #{pos} on the **{game.label}** waitlist ({fmt_short(game.date)}).")
-        elif is_late(row, game):
-            st.info(f"{row['name']}, you're on the **{game.label}** waitlist ({fmt_short(game.date)}). "
-                    "Your position comes out with the lottery results.")
-        else:
-            st.info(f"{row['name']}, you're entered in the **{game.label}** lottery ({fmt_short(game.date)}).")
-        if st.button(f"Remove me from {fmt_short(game.date)}", key=f"cancel_{row['id']}"):
-            st.session_state["flash"] = ("success", do_cancel(game, row, at))
-            st.session_state.pop(key, None)
+    st.header(f"{GENDER_LABELS[side]} weeks")
+    st.markdown(f"Hi **{user['name']}**! You're viewing the {GENDER_LABELS[side]} session, {TIME_LABELS[side]}, "
+                f"as `{user['email']}`.")
+    with st.container(horizontal=True):
+        if st.button(f"View {GENDER_LABELS[other_side]} instead"):
+            user["side"] = other_side
+            act(None, "info", None)
+        if st.button("Use a different email"):
+            for key in ("user", "confirm", "flash"):
+                st.session_state.pop(key, None)
             st.rerun()
-    if not found:
-        st.info("No upcoming signups found for that email.")
+    st.markdown("Sign up for every week you can play. If your plans change, please remove yourself as soon as you can.")
+    show_flash(None)
 
-
-def render_week(week: List[Game], rows_by_game: Dict[Tuple[date, str], List[Dict]], at: datetime):
-    cols = st.columns(len(week))
-    for col, game in zip(cols, week):
-        with col:
-            render_game(game, rows_by_game[game.key], at)
-    render_late_form(week, rows_by_game, at)
+    taken = {d for (d, _), rows in rows_by_game.items() if find_active(rows, user["email"])}
+    to_enter = [g for g in current if g.state(at) == "open" and g.date not in taken]
+    if len(to_enter) > 1:
+        label = f"Sign up for all {len(to_enter)} open weeks" if not taken else f"Sign up for the other {len(to_enter)} open weeks"
+        if st.button(label, key="enter_all", type="primary"):
+            error = do_enter(to_enter, user["name"], user["email"], at)
+            act(None, "error" if error else "success", error or f"You're in the lottery for {len(to_enter)} more weeks."
+                if taken or error else f"You're in the lottery for all {len(to_enter)} weeks.")
+    open_keys = {g.key for g in games if g.state(at) == "open"}
+    for game in current:
+        render_card(game, rows_by_game, user, at, (game.date, other_side) in open_keys)
+    if past:
+        with st.expander("Past weeks"):
+            for game in past:
+                st.markdown(f"#### {fmt_day(game.date)}")
+                render_names(game, *build_roster(rows_by_game[game.key], game), find_active(rows_by_game[game.key], user["email"]))
 
 
 def main():
@@ -828,11 +805,8 @@ def main():
     st.markdown(PAGE_STYLE, unsafe_allow_html=True)
     at = now()
     games = load_games()
-    has_schedule = bool(games)
-    weeks = group_weeks(games)
-    active = [w for w in weeks if min(g.opens_at for g in w) <= at < max(g.ends_at for g in w)]
-    upcoming = [w for w in weeks if at < min(g.opens_at for g in w)]
-    past = [w for w in reversed(weeks) if max(g.ends_at for g in w) <= at]
+    finished = bool(games) and all(g.state(at) == "over" for g in games)
+    user = st.session_state.get("user")
 
     logo = drive_image(LOGO_DRIVE_ID)
     if logo:
@@ -840,46 +814,31 @@ def main():
         logo_col.container(key="logo").image(logo)
     else:
         header_col = st.container()
-
     with header_col:
         st.title(SESSION_LABEL if logo else SEASON_TITLE)
-        if not has_schedule:
-            st.info(f"The {SESSION_LABEL} schedule is coming soon. Questions? Email {CONTACT_EMAIL}.")
-        if has_schedule and not active and not upcoming:
-            st.success(f"That's a wrap on {SESSION_LABEL}. Thanks for playing! 🥏")
         render_schedule()
-        if upcoming:
-            nxt = upcoming[0]
-            st.info(f"⏰ Signups for **{week_label(nxt)}** open **{fmt_dt(min(g.opens_at for g in nxt))}**.")
 
-    shown = active + past
-    if "flash" in st.session_state:
-        kind, msg = st.session_state.pop("flash")
-        getattr(st, kind)(msg)
-    rows_by_game = load_all_rows(games) if shown else {}
-    if active:
-        with st.container(key="lottery_box"):
-            render_lottery_form(games, at)
-    st.write("")
-
-    # On a phone these stack: your signups, how it works, payment, what to know.
-    left, right = st.columns([3, 2], gap="large")
-    with left:
-        if active:
-            render_manage([g for w in active for g in w], rows_by_game, at)
-            st.write("")
-        render_how_it_works()
-    with right:
-        render_payment_info()
-        render_what_to_know()
-    st.divider()
-
-    if shown:
-        st.subheader("Weeks")
-        for tab, week in zip(st.tabs([week_label(w) for w in shown]), shown):
-            with tab:
-                render_week(week, rows_by_game, at)
+    if not games:
+        st.info(f"The {SESSION_LABEL} schedule is coming soon. Questions? Email {CONTACT_EMAIL}.")
+    elif finished and not user:
+        st.success(f"That's a wrap on {SESSION_LABEL}. Thanks for playing! 🥏")
+    elif not user:
+        with st.container(key="entry_box"):
+            if st.session_state.get("new_email"):
+                render_new_player_step(st.session_state["new_email"])
+            else:
+                render_email_step(games)
+    else:
+        render_weeks(games, user, at)
         st.divider()
+        # On a phone these stack: how it works, payment, what to know.
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            render_how_it_works()
+        with right:
+            render_payment_info()
+            render_what_to_know()
+    st.divider()
     st.caption(f"Questions or feedback? Email {CONTACT_EMAIL}.")
 
 

@@ -31,8 +31,12 @@ never sent to browsers.
 - Session times, price and location are constants at the top of `app.py`, repeated in
   `winter_hoopla_admin/admin_logic.py`. Change both.
 - Each email can hold one active signup per night (WMP or MMP), enforced by a unique index.
-- Players tick every week they're available and get one confirmation email, with no payment question. The site doesn't
-  show who or how many have entered; the roster and waitlist appear once results are published.
+- Players enter their email first. If it has a signup this season, they go straight to their weeks; if not, they
+  give their name and pick WMP or MMP. Nothing is saved until they sign up for a week. There's no password.
+- Each week shows whether they're signed up, with a button to join or leave. They get one confirmation email, the
+  first time they enter. The site doesn't show who or how many have entered.
+- Between noon Friday and publishing, the week says the lottery is being processed and nobody can join or leave.
+  The roster and waitlist appear once results are published, and signups stop when the session starts.
 - After entry closes (Friday noon), the organizer clicks **Draw** in the admin app, then publishes at 2pm.
   The site and emails promise 2pm (`RESULTS_TIME`), but nothing publishes by itself. Draw writes
   `signups.lottery_rank` (locked-in organizers first, then everyone else at random). The order stays
@@ -40,7 +44,7 @@ never sent to browsers.
   `games.published_at`, shows the roster and waitlist on the site and emails everyone their result.
   `result_emailed_at` records who has been emailed, so publishing or resending never double-sends.
 - The roster and waitlist are ordered by `lottery_rank` (unranked last), then `id`. People who sign
-  up after entry closes have no rank, so they join the end of the waitlist. Session 1 rows have no
+  up after results are out have no rank, so they join the end of the waitlist. Session 1 rows have no
   rank, so they keep their signup order.
 - After publishing, cancelling on the site moves the next person up and emails them, as before.
 - Payment is on the honor system: $18 per night recommended, pay what you can, before the session
