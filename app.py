@@ -570,25 +570,52 @@ def do_cancel(game: Game, row: Dict, at: datetime) -> str:
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
-def render_info():
+PAGE_STYLE = """<style>
+.st-key-lottery_box {
+    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 14px; padding: 1.5rem;
+}
+.st-key-lottery_box h2 { font-size: 2.1rem; padding-top: 0; }
+.st-key-lottery_box input { background: #FFFFFF; }
+.st-key-lottery_box [data-baseweb="input"], .st-key-lottery_box [data-baseweb="base-input"] { background: #FFFFFF; }
+@media (max-width: 640px) {
+    .block-container { padding-top: 3.5rem; }
+    .st-key-logo { max-width: 110px; }
+    .st-key-lottery_box { padding: 1.1rem; }
+    .st-key-lottery_box h2 { font-size: 1.8rem; }
+}
+</style>"""
+
+
+def render_schedule():
     st.markdown(
         f"""
 **{SEASON_DATES}** · {LOCATION}
 
 - {TIME_LABELS['wmp']}: WMP session
-- {PICKUP_TIME}: Bonus mixed/pickup session! Free for everyone playing in either the WMP or MMP session that night. We'll aim for a 2:2 ratio if numbers allow, but otherwise may play with no enforced ratio / open subbing.
+- {PICKUP_TIME}: Bonus mixed/pickup session, free for everyone playing that night
 - {TIME_LABELS['mmp']}: MMP session
+"""
+    )
 
-**How signups work**
 
+def render_how_it_works():
+    st.subheader("How signups work")
+    st.markdown(
+        """
 1. Enter the lottery now for every week you'd like to play. Lotteries for all weeks are open. You can sign up for one session (WMP or MMP) per night.
 2. Each week's lottery closes at noon the Friday before, and results come out at 2pm. You'll get an email saying whether you have a spot or are on the waitlist. When you sign up has no bearing on your chances of winning.
 3. After the lottery has run, anyone can still sign up (you'll join the waitlist if it's full), drop if you're no longer available, or check your spot on the waitlist, just like Session 1.
 4. Pay once you have a spot, ideally before Tuesday, by Zelle or Venmo. You can also pay on Tuesday night, and cash is fine too. The cost covers the field rental, but we don't want it to be prohibitive to anyone, so pay what you can, no questions asked.
 5. We'll send reminder emails each week to enter the lottery, and on Tuesday if you're signed up to play.
+"""
+    )
 
-**What to know before you play**
 
+def render_what_to_know():
+    st.subheader("What to know before you play")
+    st.markdown(
+        f"""
+- **Bonus mixed/pickup session ({PICKUP_TIME}):** free for everyone playing in either the WMP or MMP session that night. We'll aim for a 2:2 ratio if numbers allow, but otherwise may play with no enforced ratio / open subbing.
 - We will use the full [USAG ruleset](https://usagoaltimate.org/full-rule-set), which includes **controlled contact**. See our [Winter Hoopla rules doc](https://docs.google.com/document/d/1A9NDz113Cw4qZQB8PA5RlyVzL57kmvZgU0tMvcKkz-w/edit?usp=sharing) for details.
 - Molded plastic or turf cleats are fine. Bring a light, a dark, and water.
 """
@@ -668,11 +695,12 @@ def signup_errors(name: str, email: str, commit: bool) -> List[str]:
 
 def render_lottery_form(games: List[Game], at: datetime):
     """Enter the lottery for as many weeks as you like."""
-    st.subheader("Enter the lottery")
+    st.header("🎟️ Enter the lottery")
     open_games = [g for g in games if g.state(at) == "open"]
     if not open_games:
         st.write("No lotteries are open right now. Pick a week below to join its waitlist.")
         return
+    st.markdown("Pick every week you can play and enter them all at once. Each week's lottery closes at noon the Friday before.")
     side = st.radio("Which session? *", ["wmp", "mmp"], index=None, horizontal=True, key="lottery_side",
                     format_func=lambda x: f"{GENDER_LABELS[x]} ({TIME_LABELS[x]})")
     if not side:
@@ -691,7 +719,7 @@ def render_lottery_form(games: List[Game], at: datetime):
 
     st.markdown("**Which weeks are you available?** *")
     st.button("Select all weeks", on_click=tick_all, key=f"all_{side}_{version}")
-    with st.form(f"lottery_{side}_{version}"):
+    with st.form(f"lottery_{side}_{version}", border=False):
         cols = st.columns(3)
         for i, g in enumerate(nights):
             cols[i * 3 // len(nights)].checkbox(fmt_short(g.date), key=keys[g.key])
@@ -699,7 +727,7 @@ def render_lottery_form(games: List[Game], at: datetime):
         name = c1.text_input("Full name *")
         email = c2.text_input("Email *", help="We email you your lottery results and any waitlist updates.")
         commit = st.checkbox("I plan to attend if I get a spot, and will remove my signup ASAP if I can't make it.")
-        submitted = st.form_submit_button("Enter the lottery", type="primary")
+        submitted = st.form_submit_button("Enter the lottery", type="primary", width="stretch")
     if submitted:
         chosen = [g for g in nights if st.session_state.get(keys[g.key])]
         errors = ([] if chosen else ["Choose at least one week."]) + signup_errors(name, email, commit)
@@ -797,6 +825,7 @@ def render_week(week: List[Game], rows_by_game: Dict[Tuple[date, str], List[Dict
 def main():
     st.set_page_config(page_title="Winter Hoopla", page_icon=drive_image(FAVICON_DRIVE_ID) or "🥏", layout="wide")
 
+    st.markdown(PAGE_STYLE, unsafe_allow_html=True)
     at = now()
     games = load_games()
     has_schedule = bool(games)
@@ -808,7 +837,7 @@ def main():
     logo = drive_image(LOGO_DRIVE_ID)
     if logo:
         logo_col, header_col = st.columns([1, 4])
-        logo_col.image(logo)
+        logo_col.container(key="logo").image(logo)
     else:
         header_col = st.container()
 
@@ -818,28 +847,34 @@ def main():
             st.info(f"The {SESSION_LABEL} schedule is coming soon. Questions? Email {CONTACT_EMAIL}.")
         if has_schedule and not active and not upcoming:
             st.success(f"That's a wrap on {SESSION_LABEL}. Thanks for playing! 🥏")
-        render_info()
+        render_schedule()
         if upcoming:
             nxt = upcoming[0]
             st.info(f"⏰ Signups for **{week_label(nxt)}** open **{fmt_dt(min(g.opens_at for g in nxt))}**.")
-    st.divider()
 
     shown = active + past
-    if shown:
-        if "flash" in st.session_state:
-            kind, msg = st.session_state.pop("flash")
-            getattr(st, kind)(msg)
-        rows_by_game = load_all_rows(games)
+    if "flash" in st.session_state:
+        kind, msg = st.session_state.pop("flash")
+        getattr(st, kind)(msg)
+    rows_by_game = load_all_rows(games) if shown else {}
+    if active:
+        with st.container(key="lottery_box"):
+            render_lottery_form(games, at)
+    st.write("")
+
+    # On a phone these stack: your signups, how it works, payment, what to know.
+    left, right = st.columns([3, 2], gap="large")
+    with left:
         if active:
-            left, right = st.columns([3, 2], gap="large")
-            with left:
-                if has_schedule:
-                    render_lottery_form(games, at)
-                    st.divider()
-                render_manage([g for w in active for g in w], rows_by_game, at)
-            with right:
-                render_payment_info()
-            st.divider()
+            render_manage([g for w in active for g in w], rows_by_game, at)
+            st.write("")
+        render_how_it_works()
+    with right:
+        render_payment_info()
+        render_what_to_know()
+    st.divider()
+
+    if shown:
         st.subheader("Weeks")
         for tab, week in zip(st.tabs([week_label(w) for w in shown]), shown):
             with tab:
