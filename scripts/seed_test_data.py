@@ -7,7 +7,7 @@ Reads .streamlit/secrets.toml and refuses to touch the real Winter Hoopla projec
 Creates, relative to right now:
   * the next Tuesday night (WMP and MMP sessions) with entry already CLOSED (ready to draw),
     on-time entrants, a locked-in organizer and a couple of late signups;
-  * the Tuesday after with entry OPEN for the next 23 hours and a few entrants.
+  * the four Tuesdays after with entry OPEN until noon the Friday before, and a few entrants.
 Every player email is @example.com. With [email] test_recipient set, nothing reaches them anyway.
 """
 import random
@@ -55,7 +55,8 @@ def main():
     weeks = [
         # (tuesday, opens, closes, on-time entrants per side, late per side)
         (next_tuesday, now - timedelta(hours=26), now - timedelta(hours=2), {"mmp": 28, "wmp": 22}, 2),
-        (next_tuesday + timedelta(days=7), now - timedelta(hours=1), now + timedelta(hours=23), {"mmp": 6, "wmp": 4}, 0),
+        *[(d, now - timedelta(hours=26), datetime(d.year, d.month, d.day, 12, tzinfo=TZ) - timedelta(days=4),
+           {"mmp": 6, "wmp": 4}, 0) for d in (next_tuesday + timedelta(weeks=i) for i in range(1, 5))],
     ]
     for game_date, opens, closes, counts, late in weeks:
         for side in ("wmp", "mmp"):

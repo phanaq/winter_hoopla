@@ -26,14 +26,15 @@ never sent to browsers.
 
 - The schedule lives in the `games` table: one row per session (each Tuesday has a WMP
   session, 7:00 - 8:30pm, and an MMP session, 9:00 - 10:30pm), with
-  its signup window (`opens_at` / `closes_at`, normally Tuesday 8pm for 24 hours, a week ahead) and
+  its signup window (`opens_at` / `closes_at`: all weeks open together, and each closes at noon the Friday before) and
   `spots` (organizers included). Add and edit games on the admin app's **Lottery** page.
 - Session times, price and location are constants at the top of `app.py`, repeated in
   `winter_hoopla_admin/admin_logic.py`. Change both.
 - Each email can hold one active signup per night (WMP or MMP), enforced by a unique index.
-- While entry is open, players sign up on the site with no payment question. The site shows only
+- Players tick every week they're available and get one confirmation email, with no payment question. The site shows only
   how many have entered.
-- After entry closes, the organizer clicks **Draw** in the admin app. That writes
+- After entry closes (Friday noon), the organizer clicks **Draw** in the admin app, then publishes at 2pm.
+  The site and emails promise 2pm (`RESULTS_TIME`), but nothing publishes by itself. Draw writes
   `signups.lottery_rank` (locked-in organizers first, then everyone else at random). The order stays
   private: the organizer can move or remove people, then **Publish & email**, which sets
   `games.published_at`, shows the roster and waitlist on the site and emails everyone their result.
@@ -44,6 +45,9 @@ never sent to browsers.
 - After publishing, cancelling on the site moves the next person up and emails them, as before.
 - Payment is on the honor system: $18 per night recommended, pay what you can, before the session
   or in cash at the field. The bonus mixed/pickup session (8:30 - 9:00pm) is free for that night's players.
+
+The Session 1 game on Dec 28 is built into `app.py` (`SESSION_1_NIGHT`), so it keeps its roster, waitlist and
+cancellations next to Session 2. It disappears once that night is over.
 
 ## Testing with the test project
 
