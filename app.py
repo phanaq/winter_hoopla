@@ -518,6 +518,10 @@ def render_game(game: Game, rows: List[Dict], at: datetime):
                 st.markdown("\n".join(f"- {r['name']}" for r in on_time))
         return
 
+    if not game.published_at:  # the game's date passed without results: the order was never made public
+        st.caption("Results weren't published for this game.")
+        return
+
     roster, waitlist = build_roster(rows, game)
     st.markdown(f"**Playing ({len(roster)}/{game.spots})**")
     st.markdown(name_list(roster) if roster else "_No one yet_")
