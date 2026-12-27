@@ -629,12 +629,6 @@ def render_game(game: Game, rows: List[Dict], at: datetime):
         else:
             st.info(f"Lottery entry is closed. Results come out **{fmt_dt(game.results_at)}**. You can still sign up: "
                     "late signups go to the end of the waitlist.")
-        on_time = sorted((r for r in rows if not is_late(r, game)), key=lambda r: r["name"].lower())
-        late = sorted((r for r in rows if is_late(r, game)), key=lambda r: r["id"])
-        st.markdown(f"**{len(on_time)} entered**" + (f" · {len(late)} signed up late" if late else ""))
-        if on_time:
-            with st.expander("Who's entered (alphabetical)"):
-                st.markdown("\n".join(f"- {r['name']}" for r in on_time))
         return
 
     if not game.published_at:  # the game's date passed without results: the order was never made public

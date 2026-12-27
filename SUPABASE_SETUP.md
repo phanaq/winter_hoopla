@@ -31,8 +31,8 @@ never sent to browsers.
 - Session times, price and location are constants at the top of `app.py`, repeated in
   `winter_hoopla_admin/admin_logic.py`. Change both.
 - Each email can hold one active signup per night (WMP or MMP), enforced by a unique index.
-- Players tick every week they're available and get one confirmation email, with no payment question. The site shows only
-  how many have entered.
+- Players tick every week they're available and get one confirmation email, with no payment question. The site doesn't
+  show who or how many have entered; the roster and waitlist appear once results are published.
 - After entry closes (Friday noon), the organizer clicks **Draw** in the admin app, then publishes at 2pm.
   The site and emails promise 2pm (`RESULTS_TIME`), but nothing publishes by itself. Draw writes
   `signups.lottery_rank` (locked-in organizers first, then everyone else at random). The order stays
