@@ -24,9 +24,13 @@ never sent to browsers.
 
 ## How signups work (Session 2: weekly lottery)
 
-- The schedule lives in the `games` table: one row per game date (Monday MMP, Tuesday WMP), with
-  its signup window (`opens_at` / `closes_at`, normally Monday 8pm for 24 hours, a week ahead) and
+- The schedule lives in the `games` table: one row per session (each Tuesday has a WMP
+  session, 7:00 - 8:30pm, and an MMP session, 9:00 - 10:30pm), with
+  its signup window (`opens_at` / `closes_at`, normally Tuesday 8pm for 24 hours, a week ahead) and
   `spots` (organizers included). Add and edit games on the admin app's **Lottery** page.
+- Session times, price and location are constants at the top of `app.py`, repeated in
+  `winter_hoopla_admin/admin_logic.py`. Change both.
+- Each email can hold one active signup per night (WMP or MMP), enforced by a unique index.
 - While entry is open, players sign up on the site with no payment question. The site shows only
   how many have entered.
 - After entry closes, the organizer clicks **Draw** in the admin app. That writes
@@ -38,7 +42,8 @@ never sent to browsers.
   up after entry closes have no rank, so they join the end of the waitlist. Session 1 rows have no
   rank, so they keep their signup order.
 - After publishing, cancelling on the site moves the next person up and emails them, as before.
-- Payment is on the honor system: pay before the session or in cash at the field.
+- Payment is on the honor system: $18 per night recommended, pay what you can, before the session
+  or in cash at the field. The bonus mixed/pickup session (8:30 - 9:00pm) is free for that night's players.
 
 ## Testing with the test project
 

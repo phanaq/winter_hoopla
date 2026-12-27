@@ -5,9 +5,9 @@
 
 Reads .streamlit/secrets.toml and refuses to touch the real Winter Hoopla project.
 Creates, relative to right now:
-  * next week's Monday MMP / Tuesday WMP games with entry already CLOSED (ready to draw),
+  * the next Tuesday night (WMP and MMP sessions) with entry already CLOSED (ready to draw),
     on-time entrants, a locked-in organizer and a couple of late signups;
-  * the week after with entry OPEN for the next 23 hours and a few entrants.
+  * the Tuesday after with entry OPEN for the next 23 hours and a few entrants.
 Every player email is @example.com. With [email] test_recipient set, nothing reaches them anyway.
 """
 import random
@@ -42,7 +42,7 @@ def main():
     rng = random.Random()
     now = datetime.now(TZ).replace(second=0, microsecond=0)
     today = now.date()
-    next_monday = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+    next_tuesday = today + timedelta(days=(1 - today.weekday()) % 7 or 7)
     names = iter(rng.sample([f"{f} {l}." for f in FIRST for l in LAST], 200))
 
     def player(game_date, side, created, locked=False, label=None):
@@ -53,15 +53,16 @@ def main():
                 "created_at": created.isoformat(), "lottery_locked": locked}
 
     weeks = [
-        # (monday, opens, closes, on-time entrants per side, late per side)
-        (next_monday, now - timedelta(hours=26), now - timedelta(hours=2), {"mmp": 28, "wmp": 22}, 2),
-        (next_monday + timedelta(days=7), now - timedelta(hours=1), now + timedelta(hours=23), {"mmp": 6, "wmp": 4}, 0),
+        # (tuesday, opens, closes, on-time entrants per side, late per side)
+        (next_tuesday, now - timedelta(hours=26), now - timedelta(hours=2), {"mmp": 28, "wmp": 22}, 2),
+        (next_tuesday + timedelta(days=7), now - timedelta(hours=1), now + timedelta(hours=23), {"mmp": 6, "wmp": 4}, 0),
     ]
-    for monday, opens, closes, counts, late in weeks:
-        for game_date, side in ((monday, "mmp"), (monday + timedelta(days=1), "wmp")):
-            existing = db.table("games").select("game_date").eq("game_date", game_date.isoformat()).execute().data
+    for game_date, opens, closes, counts, late in weeks:
+        for side in ("wmp", "mmp"):
+            existing = db.table("games").select("game_date").eq("game_date", game_date.isoformat()) \
+                .eq("gender_match", side).execute().data
             if existing:
-                print(f"{game_date} already has a game; skipping it (use --reset to start over).")
+                print(f"{game_date} {side.upper()} already exists; skipping it (use --reset to start over).")
                 continue
             db.table("games").insert({"game_date": game_date.isoformat(), "gender_match": side, "spots": 18,
                                       "opens_at": opens.isoformat(), "closes_at": closes.isoformat()}).execute()
