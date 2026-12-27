@@ -46,9 +46,6 @@ never sent to browsers.
 - Payment is on the honor system: $18 per night recommended, pay what you can, before the session
   or in cash at the field. The bonus mixed/pickup session (8:30 - 9:00pm) is free for that night's players.
 
-The Session 1 game on Dec 28 is built into `app.py` (`SESSION_1_NIGHT`), so it keeps its roster, waitlist and
-cancellations next to Session 2. It disappears once that night is over.
-
 ## Testing with the test project
 
 Point `.streamlit/secrets.toml` (here and in `winter_hoopla_admin`) at the **test** Supabase

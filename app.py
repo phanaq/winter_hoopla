@@ -26,14 +26,6 @@ PICKUP_TIME = "8:30 - 9:00pm"  # bonus mixed pickup between the two sessions
 PRICE = "$18"  # recommended per night, pay what you can
 RESULTS_TIME = time(14, 0)  # results go out this time on the day lottery entry closes (Friday)
 
-# The last Session 1 night, shown next to Session 2 until it's over so players can still drop out, join the
-# waitlist or check their spot. It was first come, first served, so there's no lottery. Safe to delete after.
-SESSION_1_NIGHT = date(2026, 12, 28)
-SESSION_1_SPOTS = 12  # per side
-SESSION_1_END = time(22, 15)
-SESSION_1_TIME_LABEL = "8:15 - 10:15pm"
-SESSION_1_PRICE = "$20"
-
 VENMO_HANDLE = "aphan"
 VENMO_URL = f"https://account.venmo.com/u/{VENMO_HANDLE}"
 VENMO_ENABLED = True  # set to True to list Venmo @aphan on the site and in emails
@@ -140,12 +132,8 @@ class Game:
         return f"{self.date.strftime('%A')} {GENDER_LABELS[self.side]}"
 
     @property
-    def session_1(self) -> bool:
-        return self.date == SESSION_1_NIGHT
-
-    @property
     def ends_at(self) -> datetime:
-        return datetime.combine(self.date, SESSION_1_END if self.session_1 else SESSION_TIMES[self.side][1], TZ)
+        return datetime.combine(self.date, SESSION_TIMES[self.side][1], TZ)
 
     @property
     def results_at(self) -> datetime:
@@ -153,7 +141,7 @@ class Game:
 
     @property
     def time_label(self) -> str:
-        return SESSION_1_TIME_LABEL if self.session_1 else TIME_LABELS[self.side]
+        return TIME_LABELS[self.side]
 
     @property
     def key(self) -> Tuple[date, str]:
@@ -196,11 +184,6 @@ def load_games() -> List[Game]:
     ]
 
 
-def session_1_games() -> List[Game]:
-    opened = datetime(2026, 12, 22, 9, 0, tzinfo=TZ)
-    return [Game(SESSION_1_NIGHT, side, opened, opened, SESSION_1_SPOTS, None, opened) for side in ("wmp", "mmp")]
-
-
 def group_weeks(games: List[Game]) -> List[List[Game]]:
     """One entry per night, each with that night's sessions in order."""
     weeks: Dict[date, List[Game]] = {}
@@ -223,8 +206,7 @@ def fmt_dt(dt: datetime) -> str:
 
 
 def week_label(week: List[Game]) -> str:
-    label = " / ".join(fmt_short(d) for d in sorted({g.date for g in week}))
-    return f"{label} (Session 1)" if week[0].session_1 else label
+    return " / ".join(fmt_short(d) for d in sorted({g.date for g in week}))
 
 
 # ---------------------------------------------------------------------------
@@ -353,20 +335,17 @@ def game_details(game: Game) -> str:
             f"Date/Time: {fmt_day(game.date)}, {game.time_label}\nLocation: {LOCATION}\n")
 
 
-def pickup_text(game: Game) -> str:
+def pickup_text() -> str:
     # Keep in sync with pickup_text() in winter_hoopla_admin/admin_logic.py.
-    if game.session_1:
-        return ""
     return (f"Bonus: there's a mixed/pickup session from {PICKUP_TIME}, free for everyone playing in either "
             "the WMP or MMP session that night.\n\n")
 
 
-def payment_options_text(game: Game) -> str:
+def payment_options_text() -> str:
     # Keep in sync with payment_text() in winter_hoopla_admin/admin_logic.py.
-    price = (f"Please pay {SESSION_1_PRICE} (standard rate)" if game.session_1
-             else f"We recommend {PRICE} per night, but pay what you can, no questions asked. Please pay")
     return (
-        f"{price} beforehand if possible, or at the field:\n"
+        f"We recommend {PRICE} per night, but pay what you can, no questions asked. "
+        "Please pay beforehand if possible, or at the field:\n"
         f"- Zelle ID: {ZELLE_CONTACT} ({ZELLE_URL}). "
         "Please include the date of play. Use the Zelle ID, link or QR code on the signup page, "
         "NOT an email address. Zelle payments sent to an email address will not go through.\n"
@@ -420,8 +399,8 @@ def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int]
             f"Hi {row['name']},\n\n"
             f"You have a spot in {game_name(game)} on {fmt_day(game.date)}!\n\n"
             f"{game_details(game)}\n"
-            f"{pickup_text(game)}"
-            f"{payment_options_text(game)}\n"
+            f"{pickup_text()}"
+            f"{payment_options_text()}\n"
             f"{cant_make_it_text()}\n"
             f"See you on the field!\n{SIGN_OFF}"
         )
@@ -443,8 +422,8 @@ def email_promoted(row: Dict, game: Game):
         f"A spot opened up and you've been moved off the waitlist. You now have a spot in "
         f"{game_name(game)} on {fmt_day(game.date)}.\n\n"
         f"{game_details(game)}\n"
-        f"{pickup_text(game)}"
-        f"{payment_options_text(game)}\n"
+        f"{pickup_text()}"
+        f"{payment_options_text()}\n"
         f"{cant_make_it_text()}\n"
         f"See you on the field!\n{SIGN_OFF}"
     )
@@ -616,12 +595,11 @@ def render_info():
     )
 
 
-def render_payment_info(session_1_showing: bool):
+def render_payment_info():
     st.subheader("Payment")
     st.markdown(
         f"**\\{PRICE} per night recommended**, but pay what you can, no questions asked. "
         "The bonus pickup session is included. Only pay once you have a spot."
-        + (f"\n\nMonday's Session 1 game is still \\{SESSION_1_PRICE}." if session_1_showing else "")
     )
     venmo = f"* Venmo: [@{VENMO_HANDLE}]({VENMO_URL})\n" if VENMO_ENABLED else ""
     st.markdown(
@@ -828,8 +806,6 @@ def main():
     at = now()
     games = load_games()
     has_schedule = bool(games)
-    session_1 = [g for g in session_1_games() if g.state(at) == "published"]  # gone once that night is over
-    games = session_1 + [g for g in games if not g.session_1]
     weeks = group_weeks(games)
     active = [w for w in weeks if min(g.opens_at for g in w) <= at < max(g.ends_at for g in w)]
     upcoming = [w for w in weeks if at < min(g.opens_at for g in w)]
@@ -852,9 +828,6 @@ def main():
         if upcoming:
             nxt = upcoming[0]
             st.info(f"⏰ Signups for **{week_label(nxt)}** open **{fmt_dt(min(g.opens_at for g in nxt))}**.")
-    if session_1:
-        st.info(f"**Playing in Session 1 this {fmt_day(SESSION_1_NIGHT)}?** See the roster and waitlist, or sign up, "
-                f"in the {fmt_short(SESSION_1_NIGHT)} tab under Weeks.")
     st.divider()
 
     shown = active + past
@@ -871,7 +844,7 @@ def main():
                     st.divider()
                 render_manage([g for w in active for g in w], rows_by_game, at)
             with right:
-                render_payment_info(bool(session_1))
+                render_payment_info()
             st.divider()
         st.subheader("Weeks")
         for tab, week in zip(st.tabs([week_label(w) for w in shown]), shown):
