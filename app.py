@@ -579,7 +579,7 @@ def render_how_it_works():
     st.subheader("How signups work")
     st.markdown(
         """
-1. Enter the lottery now for every week you'd like to play. Lotteries for all weeks are open. You can sign up for one session (WMP or MMP) per night.
+1. Enter the lottery now for every week you'd like to play. Lotteries for all weeks are open.
 2. Each week's lottery closes at noon the Friday before, and results come out at 2pm. You'll get an email saying whether you have a spot or are on the waitlist. When you sign up has no bearing on your chances of winning.
 3. After the lottery has run, anyone can still sign up (you'll join the waitlist if it's full), drop if you're no longer available, or check your spot on the waitlist, just like Session 1.
 4. Pay once you have a spot, ideally before Tuesday, by Zelle or Venmo. You can also pay on Tuesday night, and cash is fine too. The cost covers the field rental, but we don't want it to be prohibitive to anyone, so pay what you can, no questions asked.
@@ -781,14 +781,6 @@ def render_weeks(games: List[Game], user: Dict, at: datetime):
     st.markdown("Sign up for every week you can play. If your plans change, please remove yourself as soon as you can.")
     show_flash(None)
 
-    taken = {d for (d, _), rows in rows_by_game.items() if find_active(rows, user["email"])}
-    to_enter = [g for g in current if g.state(at) == "open" and g.date not in taken]
-    if len(to_enter) > 1:
-        label = f"Sign up for all {len(to_enter)} open weeks" if not taken else f"Sign up for the other {len(to_enter)} open weeks"
-        if st.button(label, key="enter_all", type="primary"):
-            error = do_enter(to_enter, user["name"], user["email"], at)
-            act(None, "error" if error else "success", error or f"You're in the lottery for {len(to_enter)} more weeks."
-                if taken or error else f"You're in the lottery for all {len(to_enter)} weeks.")
     open_keys = {g.key for g in games if g.state(at) == "open"}
     for game in current:
         render_card(game, rows_by_game, user, at, (game.date, other_side) in open_keys)
