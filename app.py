@@ -575,17 +575,17 @@ def render_info():
         f"""
 **{SEASON_DATES}** · {LOCATION}
 
-- **{TIME_LABELS['wmp']}:** WMP session
-- **{PICKUP_TIME}:** Bonus mixed/pickup session! Free for everyone playing in either the WMP or MMP session that night. We'll aim for a 2:2 ratio if numbers allow, but otherwise may play with no enforced ratio / open subbing.
-- **{TIME_LABELS['mmp']}:** MMP session
+- {TIME_LABELS['wmp']}: WMP session
+- {PICKUP_TIME}: Bonus mixed/pickup session! Free for everyone playing in either the WMP or MMP session that night. We'll aim for a 2:2 ratio if numbers allow, but otherwise may play with no enforced ratio / open subbing.
+- {TIME_LABELS['mmp']}: MMP session
 
 **How signups work**
 
-1. **Enter the lottery now for every week you'd like to play.** Lotteries for all weeks are open. You can sign up for one session (WMP or MMP) per night.
-2. **Each week's lottery closes at noon the Friday before, and results come out at 2pm.** You'll get an email saying whether you have a spot or are on the waitlist. When you sign up has no bearing on your chances of winning.
-3. **After the lottery has run,** anyone can still sign up (you'll join the waitlist if it's full), drop if you're no longer available, or check your spot on the waitlist, just like Session 1.
-4. **Pay once you have a spot,** ideally before Tuesday, by Zelle or Venmo. You can also pay on Tuesday night, and cash is fine too. The cost covers the field rental, but we don't want it to be prohibitive to anyone, so pay what you can, no questions asked.
-5. **We'll send reminder emails** each week to enter the lottery, and on Tuesday if you're signed up to play.
+1. Enter the lottery now for every week you'd like to play. Lotteries for all weeks are open. You can sign up for one session (WMP or MMP) per night.
+2. Each week's lottery closes at noon the Friday before, and results come out at 2pm. You'll get an email saying whether you have a spot or are on the waitlist. When you sign up has no bearing on your chances of winning.
+3. After the lottery has run, anyone can still sign up (you'll join the waitlist if it's full), drop if you're no longer available, or check your spot on the waitlist, just like Session 1.
+4. Pay once you have a spot, ideally before Tuesday, by Zelle or Venmo. You can also pay on Tuesday night, and cash is fine too. The cost covers the field rental, but we don't want it to be prohibitive to anyone, so pay what you can, no questions asked.
+5. We'll send reminder emails each week to enter the lottery, and on Tuesday if you're signed up to play.
 
 **What to know before you play**
 
