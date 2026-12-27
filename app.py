@@ -552,11 +552,15 @@ PAGE_STYLE = """<style>
 .st-key-entry_box h2 { font-size: 2.1rem; padding-top: 0; }
 .st-key-entry_box input { background: #FFFFFF; }
 .st-key-entry_box [data-baseweb="input"], .st-key-entry_box [data-baseweb="base-input"] { background: #FFFFFF; }
-[class*="st-key-week_"] { border-radius: 0; }
+.st-key-status_box, [class*="st-key-week_"] { border-radius: 0; }
 [class*="st-key-week_in_"] { border-left: 6px solid #2E8B57; }
 @media (max-width: 640px) {
     .block-container { padding-top: 3.5rem; }
     .st-key-logo { max-width: 110px; }
+    /* WMP and MMP stay side by side, so the email box isn't pushed far down */
+    .st-key-status_box [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; gap: 0.75rem; }
+    .st-key-status_box [data-testid="stColumn"] { min-width: 0; flex: 1 1 0; }
+    .st-key-status_box li, .st-key-status_box p { font-size: 0.875rem; }
     .st-key-entry_box { padding: 1.1rem; }
     .st-key-entry_box h2 { font-size: 1.8rem; }
 }
@@ -628,6 +632,28 @@ def sign_in(email: str, name: str, side: str):
     st.session_state["user"] = {"email": email, "name": name, "side": side}
     st.session_state.pop("new_email", None)
     st.rerun()
+
+
+def render_status_box(games: List[Game], at: datetime):
+    """Who's playing next, without signing in. Shown from when results are published until the night's first session."""
+    first_start = min(start for start, _ in SESSION_TIMES.values())
+    out = [g for g in games if g.published_at and at < datetime.combine(g.date, first_start, TZ)]
+    if not out:
+        return
+    night = min(g.date for g in out)
+    with st.container(border=True, key="status_box"):
+        st.markdown(f"#### Who's playing {fmt_day(night)}")
+        tonight = sorted((g for g in games if g.date == night), key=lambda g: g.sort_key)
+        for col, game in zip(st.columns(len(tonight)), tonight):
+            with col:
+                st.markdown(f"**{GENDER_LABELS[game.side]}** · {game.time_label}")
+                if not game.published_at:
+                    st.markdown("Results aren't out yet.")
+                    continue
+                roster, waitlist = build_roster(load_rows(game), game)
+                st.markdown(f"**Playing ({len(roster)}/{game.spots})**\n\n{name_list(roster, None) or '_No one yet_'}")
+                if waitlist:
+                    st.markdown(f"**Waitlist ({len(waitlist)})**\n\n{name_list(waitlist, None)}")
 
 
 def render_email_step(games: List[Game]):
@@ -815,6 +841,8 @@ def main():
     elif finished and not user:
         st.success(f"That's a wrap on {SESSION_LABEL}. Thanks for playing! 🥏")
     elif not user:
+        if not st.session_state.get("new_email"):
+            render_status_box(games, at)
         with st.container(key="entry_box"):
             if st.session_state.get("new_email"):
                 render_new_player_step(st.session_state["new_email"])

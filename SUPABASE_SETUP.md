@@ -33,6 +33,7 @@ never sent to browsers.
 - Each email can hold one active signup per night (WMP or MMP), enforced by a unique index.
 - Players enter their email first. If it has a signup this season, they go straight to their weeks; if not, they
   give their name and pick WMP or MMP. Nothing is saved until they sign up for a week. There's no password.
+- The first page also lists who's playing and waitlisted for the next night, from publishing until 7pm that night.
 - Each week shows whether they're signed up, with a button to join or leave. They get one confirmation email, the
   first time they enter. The site doesn't show who or how many have entered.
 - Between noon Friday and publishing, the week says the lottery is being processed and nobody can join or leave.
