@@ -496,7 +496,7 @@ def do_enter(games: List[Game], name: str, email: str, at: datetime) -> Tuple[st
             return "error", "That email was just signed up for one of these nights. Please check your signups and try again."
         raise
     email_entered(name.strip(), email, new)
-    msg = (f"You're in the {GENDER_LABELS[new[0].side]} lottery for {', '.join(fmt_short(g.date) for g in new)}! 🎟️ "
+    msg = (f"You're in the {GENDER_LABELS[new[0].side]} lottery for {', '.join(fmt_short(g.date) for g in new)}! "
            "We'll email you each week's result the Friday before.")
     return "success", f"{msg} {note}".strip()
 
@@ -526,7 +526,7 @@ def do_signup(game: Game, name: str, email: str, at: datetime) -> Tuple[bool, st
     state = game.state(at)
     if state == "open":  # normally entered through do_enter
         email_entered(inserted["name"], inserted["email"], [game])
-        return True, f"You're entered in the lottery for {game.label}! 🎟️ Results are out {fmt_dt(game.results_at)}."
+        return True, f"You're entered in the lottery for {game.label}! Results are out {fmt_dt(game.results_at)}."
     if state == "closed":  # drawn or not, results aren't out: they hear their position at publish time
         email_late(inserted, game)
         return True, ("Lottery entry is closed, so you've been added to the end of the waitlist. "
@@ -572,7 +572,7 @@ def do_cancel(game: Game, row: Dict, at: datetime) -> str:
 # ---------------------------------------------------------------------------
 PAGE_STYLE = """<style>
 .st-key-lottery_box {
-    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 14px; padding: 1.5rem;
+    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0; padding: 1.5rem;
 }
 .st-key-lottery_box h2 { font-size: 2.1rem; padding-top: 0; }
 .st-key-lottery_box input { background: #FFFFFF; }
@@ -651,7 +651,7 @@ def render_game(game: Game, rows: List[Dict], at: datetime):
         return
     if state in ("open", "closed"):
         if state == "open":
-            st.success(f"🎟️ Lottery open until **{fmt_dt(game.closes_at)}**. Results at "
+            st.success(f"Lottery open until **{fmt_dt(game.closes_at)}**. Results at "
                        f"{game.results_at.strftime('%-I%p').lower()} that day.")
         else:
             st.info(f"Lottery entry is closed. Results come out **{fmt_dt(game.results_at)}**. You can still sign up: "
@@ -695,7 +695,7 @@ def signup_errors(name: str, email: str, commit: bool) -> List[str]:
 
 def render_lottery_form(games: List[Game], at: datetime):
     """Enter the lottery for as many weeks as you like."""
-    st.header("🎟️ Enter the lottery")
+    st.header("Enter the lottery")
     open_games = [g for g in games if g.state(at) == "open"]
     if not open_games:
         st.write("No lotteries are open right now. Pick a week below to join its waitlist.")
