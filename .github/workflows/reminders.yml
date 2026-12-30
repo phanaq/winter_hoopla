@@ -1,0 +1,64 @@
+name: Hoopla emails
+
+# Times are UTC; Session 2 is all in Central Standard Time (UTC-6). GitHub often starts scheduled jobs
+# late and sometimes skips one, so each email has a second run. Nobody is emailed twice (sent_emails).
+on:
+  schedule:
+    - cron: "7 14,15 * * 2"   # Tuesday 8:07am + 9:07am: you're playing tonight
+    - cron: "7 16,18 * * 3"   # Wednesday 10:07am + 12:07pm: lottery signups are open
+    - cron: "7 21,23 * * 5"   # Friday 3:07pm + 5:07pm: spots still open, once results are published
+    - cron: "7 16 * * 6"      # Saturday 10:07am: the same, if results were published late
+  workflow_dispatch:
+    inputs:
+      email:
+        description: "Which email"
+        type: choice
+        options: [wednesday, friday, tuesday]
+      mode:
+        description: "preview = one copy to the Hoopla inbox. send = the real recipients, only on the right day"
+        type: choice
+        options: [preview, dry run, send]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hoopla-emails
+  cancel-in-progress: false
+
+jobs:
+  email:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+      SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+      SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+      SIGNUP_SHEET_CSV_URL: ${{ secrets.SIGNUP_SHEET_CSV_URL }}
+      EMAIL: ${{ inputs.email || 'auto' }}
+      MODE: ${{ inputs.mode || 'send' }}
+    steps:
+      - name: Check setup
+        id: setup
+        run: |
+          for name in SUPABASE_URL SUPABASE_KEY SENDER_EMAIL SENDER_PASSWORD SIGNUP_SHEET_CSV_URL; do
+            if [ -z "${!name}" ]; then echo "::warning::$name isn't set, so no emails are sent."; missing=1; fi
+          done
+          if [ -z "$missing" ]; then echo "ready=yes" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.setup.outputs.ready
+        uses: actions/checkout@v4
+      - if: steps.setup.outputs.ready
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - if: steps.setup.outputs.ready
+        run: pip install -q -r requirements.txt
+      - if: steps.setup.outputs.ready
+        run: |
+          case "$MODE" in
+            send) python reminders.py "$EMAIL" --send ;;
+            preview) python reminders.py "$EMAIL" --preview ;;
+            *) python reminders.py "$EMAIL" ;;
+          esac

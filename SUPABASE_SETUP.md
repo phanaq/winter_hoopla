@@ -83,3 +83,23 @@ order by lottery_rank nulls last, id;
 ```bash
 HOOPLA_NOW="2026-11-13 17:05" streamlit run app.py
 ```
+
+## Scheduled emails
+
+`reminders.py`, run by `.github/workflows/reminders.yml`, sends (Central time; GitHub can run late):
+
+- **Tuesday, about 8am:** everyone with a spot that night.
+- **Wednesday, about 10am:** the whole list, saying signups are open for next Tuesday.
+- **Friday, about 3pm** (tries again at 5pm and Saturday 10am): only if spots are left after both sessions are
+  published. Goes to the whole list except people already signed up that night. If results aren't published yet the
+  run fails, so GitHub emails the repo owner.
+
+The whole list is everyone with **Session 2** ticked in the signup Google Sheet, plus anyone with a Session 2 signup.
+To take someone off, add a **No emails** checkbox column to the sheet and tick it for them.
+
+Setup, once: run `supabase/migrations/20261229000000_sent_emails.sql` in the SQL Editor, then add these repository
+secrets in GitHub (Settings > Secrets and variables > Actions): `SUPABASE_URL`, `SUPABASE_KEY`, `SENDER_EMAIL`,
+`SENDER_PASSWORD`, `SIGNUP_SHEET_CSV_URL` (the sheet's File > Share > Publish to web link, as CSV). Until all five
+are set, nothing is sent. To try it, run **Hoopla emails** from the Actions tab with mode `preview`, which sends one
+copy to the Hoopla inbox. To stop the emails, disable that workflow there. GitHub also disables schedules after 60
+days without a commit to the repo.
