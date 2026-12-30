@@ -20,9 +20,12 @@ SESSION_LABEL = "Session 2"
 LOCATION = "ComEd Rec Center Indoor Turf"
 SEASON_DATES = "Tuesday evenings, January 5 - March 2"
 # Both sessions are on the same night. Keep times and price in sync with winter_hoopla_admin/admin_logic.py.
-SESSION_TIMES = {"wmp": (time(19, 0), time(20, 30)), "mmp": (time(21, 0), time(22, 30))}
-TIME_LABELS = {"wmp": "7:00 - 8:30pm", "mmp": "9:00 - 10:30pm"}
-PICKUP_TIME = "8:30 - 9:00pm"  # bonus mixed pickup between the two sessions
+TIMES_CHANGE = date(2027, 2, 2)  # from this night on, MMP moves to WMP's time and there's no mixed/pickup session
+EARLY_TIMES = {"wmp": (time(19, 0), time(20, 30)), "mmp": (time(21, 0), time(22, 30))}
+EARLY_LABELS = {"wmp": "7:00 - 8:30pm", "mmp": "9:00 - 10:30pm"}
+LATE_TIMES = (time(19, 0), time(20, 30))  # both sessions
+LATE_LABEL = "7:00 - 8:30pm"
+PICKUP_TIME = "8:30 - 9:00pm"  # bonus mixed pickup between the two sessions, before TIMES_CHANGE
 PRICE = "$18"  # recommended per night, pay what you can
 RESULTS_TIME = time(14, 0)  # results go out this time on the day lottery entry closes (Friday)
 
@@ -117,6 +120,14 @@ def parse_ts(value) -> Optional[datetime]:
 # ---------------------------------------------------------------------------
 # Schedule
 # ---------------------------------------------------------------------------
+def session_times(night: date, side: str) -> Tuple[time, time]:
+    return LATE_TIMES if night >= TIMES_CHANGE else EARLY_TIMES[side]
+
+
+def time_label(night: date, side: str) -> str:
+    return LATE_LABEL if night >= TIMES_CHANGE else EARLY_LABELS[side]
+
+
 @dataclass
 class Game:
     date: date
@@ -133,11 +144,11 @@ class Game:
 
     @property
     def starts_at(self) -> datetime:
-        return datetime.combine(self.date, SESSION_TIMES[self.side][0], TZ)
+        return datetime.combine(self.date, session_times(self.date, self.side)[0], TZ)
 
     @property
     def ends_at(self) -> datetime:
-        return datetime.combine(self.date, SESSION_TIMES[self.side][1], TZ)
+        return datetime.combine(self.date, session_times(self.date, self.side)[1], TZ)
 
     @property
     def results_at(self) -> datetime:
@@ -145,15 +156,15 @@ class Game:
 
     @property
     def time_label(self) -> str:
-        return TIME_LABELS[self.side]
+        return time_label(self.date, self.side)
 
     @property
     def key(self) -> Tuple[date, str]:
         return (self.date, self.side)
 
     @property
-    def sort_key(self) -> Tuple[date, time]:
-        return (self.date, SESSION_TIMES[self.side][0])
+    def sort_key(self) -> Tuple[date, time, bool]:
+        return (self.date, session_times(self.date, self.side)[0], self.side != "wmp")  # WMP first when they tie
 
     def state(self, at: datetime) -> str:
         """upcoming → open (lottery entry) → closed (drawing) → published (results out) → over."""
@@ -336,8 +347,10 @@ def game_details(game: Game) -> str:
             f"Date/Time: {fmt_day(game.date)}, {game.time_label}\nLocation: {LOCATION}\n")
 
 
-def pickup_text() -> str:
+def pickup_text(night: date) -> str:
     # Keep in sync with pickup_text() in winter_hoopla_admin/admin_logic.py.
+    if night >= TIMES_CHANGE:
+        return ""
     return (f"Bonus: there's a mixed/pickup session from {PICKUP_TIME}, free for everyone playing in either "
             "the WMP or MMP session that night.\n\n")
 
@@ -389,7 +402,7 @@ def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int]
             f"Hi {row['name']},\n\n"
             f"You have a spot in {game_name(game)} on {fmt_day(game.date)}!\n\n"
             f"{game_details(game)}\n"
-            f"{pickup_text()}"
+            f"{pickup_text(game.date)}"
             f"{payment_options_text()}\n"
             f"{cant_make_it_text()}\n"
             f"See you on the field!\n{SIGN_OFF}"
@@ -412,7 +425,7 @@ def email_promoted(row: Dict, game: Game):
         f"A spot opened up and you've been moved off the waitlist. You now have a spot in "
         f"{game_name(game)} on {fmt_day(game.date)}.\n\n"
         f"{game_details(game)}\n"
-        f"{pickup_text()}"
+        f"{pickup_text(game.date)}"
         f"{payment_options_text()}\n"
         f"{cant_make_it_text()}\n"
         f"See you on the field!\n{SIGN_OFF}"
@@ -572,9 +585,17 @@ def render_schedule():
         f"""
 **{SEASON_DATES}** · {LOCATION}
 
-- {TIME_LABELS['wmp']}: WMP session
+Session times change halfway through, starting February 2.
+
+**January 5 - 26**
+
+- {EARLY_LABELS['wmp']}: WMP session
 - {PICKUP_TIME}: Bonus mixed/pickup session, free for everyone playing that night
-- {TIME_LABELS['mmp']}: MMP session
+- {EARLY_LABELS['mmp']}: MMP session
+
+**February 2 - March 2**
+
+- {LATE_LABEL}: WMP and MMP sessions, both at the same time (no mixed/pickup session)
 """
     )
 
@@ -596,7 +617,7 @@ def render_what_to_know():
     st.subheader("What to know before you play")
     st.markdown(
         f"""
-- **Bonus mixed/pickup session ({PICKUP_TIME}):** free for everyone playing in either the WMP or MMP session that night. We'll aim for a 2:2 ratio if numbers allow, but otherwise may play with no enforced ratio / open subbing.
+- **Bonus mixed/pickup session ({PICKUP_TIME}, January 5 - 26 only):** free for everyone playing in either the WMP or MMP session that night. We'll aim for a 2:2 ratio if numbers allow, but otherwise may play with no enforced ratio / open subbing.
 - We will use the full [USAG ruleset](https://usagoaltimate.org/full-rule-set), which includes **controlled contact**. See our [Winter Hoopla rules doc](https://docs.google.com/document/d/1A9NDz113Cw4qZQB8PA5RlyVzL57kmvZgU0tMvcKkz-w/edit?usp=sharing) for details.
 - Molded plastic or turf cleats are fine. Bring a light, a dark, and water.
 """
@@ -607,7 +628,7 @@ def render_payment_info():
     st.subheader("Payment")
     st.markdown(
         f"**\\{PRICE} per night recommended**, but pay what you can, no questions asked. "
-        "The bonus pickup session is included. Only pay once you have a spot."
+        "The bonus mixed/pickup session in January is included. Only pay once you have a spot."
     )
     venmo = f"* Venmo: [@{VENMO_HANDLE}]({VENMO_URL})\n" if VENMO_ENABLED else ""
     st.markdown(
@@ -625,7 +646,9 @@ def name_list(rows: List[Dict], me: Optional[Dict]) -> str:
 
 
 def side_option(side: str) -> str:
-    return f"{GENDER_LABELS[side]} ({TIME_LABELS[side]})"
+    early = EARLY_LABELS[side]
+    times = early if early == LATE_LABEL else f"{early}, then {LATE_LABEL} from {fmt_short(TIMES_CHANGE)[4:]}"
+    return f"{GENDER_LABELS[side]} ({times})"
 
 
 def sign_in(email: str, name: str, side: str):
@@ -636,8 +659,8 @@ def sign_in(email: str, name: str, side: str):
 
 def render_status_box(games: List[Game], at: datetime):
     """Who's playing next, without signing in. Shown from when results are published until the night's first session."""
-    first_start = min(start for start, _ in SESSION_TIMES.values())
-    out = [g for g in games if g.published_at and at < datetime.combine(g.date, first_start, TZ)]
+    first_start = {d: min(g.starts_at for g in games if g.date == d) for d in {g.date for g in games}}
+    out = [g for g in games if g.published_at and at < first_start[g.date]]
     if not out:
         return
     night = min(g.date for g in out)
@@ -657,7 +680,7 @@ def render_status_box(games: List[Game], at: datetime):
 
 
 def render_email_step(games: List[Game]):
-    st.header("Sign up or check your weeks")
+    st.header("Log in to sign up or manage your attendance")
     with st.form("email_step", border=False):
         email = st.text_input("Enter your email", placeholder="your.email@example.com", autocomplete="email")
         submitted = st.form_submit_button("Continue", type="primary", width="stretch")
@@ -733,7 +756,7 @@ def render_card(game: Game, rows_by_game: Dict[Tuple[date, str], List[Dict]], us
     with st.container(border=True, key=f"week_{'in' if me else 'out'}_{game.date}"):
         info, action = st.columns([3, 1], vertical_alignment="center")
         with info:
-            st.markdown(f"#### {fmt_day(game.date)}\n{status}")
+            st.markdown(f"#### {fmt_day(game.date)}\n{game.time_label}\n\n{status}")
             if state == "upcoming":
                 st.markdown(f"Lottery opens {fmt_dt(game.opens_at)}.")
             elif state == "open":
@@ -794,7 +817,7 @@ def render_weeks(games: List[Game], user: Dict, at: datetime):
     rows_by_game = load_all_rows(games)
 
     st.header(f"{GENDER_LABELS[side]} weeks")
-    st.markdown(f"Hi **{user['name']}**! You're viewing the {GENDER_LABELS[side]} session, {TIME_LABELS[side]}, "
+    st.markdown(f"Hi **{user['name']}**! You're viewing the {GENDER_LABELS[side]} session "
                 f"as `{user['email']}`.")
     with st.container(horizontal=True):
         if st.button(f"View {GENDER_LABELS[other_side]} instead"):

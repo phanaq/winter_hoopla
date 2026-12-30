@@ -25,7 +25,7 @@ never sent to browsers.
 ## How signups work (Session 2: weekly lottery)
 
 - The schedule lives in the `games` table: one row per session (each Tuesday has a WMP
-  session, 7:00 - 8:30pm, and an MMP session, 9:00 - 10:30pm), with
+  session, 7:00 - 8:30pm, and an MMP session, 9:00 - 10:30pm until Feb 2, then 7:00 - 8:30pm), with
   its signup window (`opens_at` / `closes_at`: all weeks open together, and each closes at noon the Friday before) and
   `spots` (organizers included). Add and edit games on the admin app's **Lottery** page.
 - Session times, price and location are constants at the top of `app.py`, repeated in
@@ -49,7 +49,8 @@ never sent to browsers.
   rank, so they keep their signup order.
 - After publishing, cancelling on the site moves the next person up and emails them, as before.
 - Payment is on the honor system: $18 per night recommended, pay what you can, before the session
-  or in cash at the field. The bonus mixed/pickup session (8:30 - 9:00pm) is free for that night's players.
+  or in cash at the field. The bonus mixed/pickup session (8:30 - 9:00pm, January only) is free
+  for that night's players.
 
 ## Testing with the test project
 
