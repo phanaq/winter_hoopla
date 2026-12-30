@@ -765,7 +765,7 @@ def render_card(game: Game, rows_by_game: Dict[Tuple[date, str], List[Dict]], us
         if state == "upcoming":
             st.markdown(f"Lottery opens {fmt_dt(game.opens_at)}.")
         elif state == "open":
-            st.markdown(f"Lottery closes {fmt_dt(game.closes_at)}.")
+            st.markdown(f"Lottery closes {fmt_day(game.closes_at.astimezone(TZ).date())}")
         elif state == "closed":
             if at < game.results_at:
                 st.info(f"The lottery is being processed. Check back at {results_time}"
