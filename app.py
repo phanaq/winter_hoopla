@@ -566,6 +566,7 @@ PAGE_STYLE = """<style>
 .st-key-entry_box input { background: #FFFFFF; }
 .st-key-entry_box [data-baseweb="input"], .st-key-entry_box [data-baseweb="base-input"] { background: #FFFFFF; }
 .st-key-status_box, [class*="st-key-week_"] { border-radius: 0; }
+[class*="st-key-week_"] { max-width: 680px; }  /* keeps the button near the week it belongs to */
 [class*="st-key-week_in_"] { border-left: 6px solid #2E8B57; }
 @media (min-width: 641px) {  /* phones keep full-width inputs and buttons */
     .st-key-entry_box [data-testid="stTextInput"] { max-width: 340px; }
@@ -591,8 +592,6 @@ def render_schedule():
     st.markdown(
         f"""
 **{SEASON_DATES}** · {LOCATION}
-
-Session times change halfway through, starting February 2.
 
 **January 5 - 26**
 
@@ -763,11 +762,12 @@ def render_card(game: Game, rows_by_game: Dict[Tuple[date, str], List[Dict]], us
     with st.container(border=True, key=f"week_{'in' if me else 'out'}_{game.date}"):
         info, action = st.columns([3, 1], vertical_alignment="center")
         with info:
-            st.markdown(f"#### {fmt_day(game.date)}\n{game.time_label}\n\n{status}")
+            time_text = game.time_label.replace(" ", "\u00a0")  # on a phone the time wraps as one piece
+            st.markdown(f"#### {fmt_day(game.date)} · {time_text}\n{status}")
             if state == "upcoming":
                 st.markdown(f"Lottery opens {fmt_dt(game.opens_at)}.")
             elif state == "open":
-                st.markdown(f"Lottery closes **{fmt_dt(game.closes_at)}**. Results at {results_time} that day.")
+                st.markdown(f"Lottery closes **{fmt_dt(game.closes_at)}**.")
             elif state == "closed":
                 if at < game.results_at:
                     st.info(f"The lottery is being processed. Check back at {results_time}"
@@ -823,7 +823,7 @@ def render_weeks(games: List[Game], user: Dict, at: datetime):
     past = [g for g in reversed(mine) if g.state(at) == "over" and g.published_at]
     rows_by_game = load_all_rows(games)
 
-    st.header(f"{GENDER_LABELS[side]} weeks")
+    st.header(f"{GENDER_LABELS[side]} Sessions")
     st.markdown(f"Hi **{user['name']}**! You're viewing the {GENDER_LABELS[side]} session "
                 f"as `{user['email']}`.")
     with st.container(horizontal=True):
