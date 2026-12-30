@@ -560,14 +560,22 @@ def do_cancel(game: Game, row: Dict, at: datetime) -> str:
 # ---------------------------------------------------------------------------
 PAGE_STYLE = """<style>
 .st-key-entry_box {
-    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0; padding: 1.5rem; max-width: 680px;
+    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0; padding: 1.5rem; max-width: 560px;
 }
 .st-key-entry_box h2 { font-size: 1.6rem; padding-top: 0; }
 .st-key-entry_box input { background: #FFFFFF; }
 .st-key-entry_box [data-baseweb="input"], .st-key-entry_box [data-baseweb="base-input"] { background: #FFFFFF; }
 .st-key-status_box, [class*="st-key-week_"] { border-radius: 0; }
-.st-key-status_box { max-width: 680px; }
+.st-key-status_box { max-width: 560px; }
+[class*="st-key-week_"] { max-width: 760px; }
 [class*="st-key-week_in_"] { border-left: 6px solid #2E8B57; }
+@media (min-width: 641px) {  /* phones keep full-width inputs and buttons */
+    .st-key-entry_box [data-testid="stTextInput"] { max-width: 340px; }
+    .st-key-entry_box [data-testid="stFormSubmitButton"] { max-width: 150px; }
+    [class*="st-key-week_"] [data-testid="stButton"] { max-width: 150px; }
+    [class*="st-key-enter_"], [class*="st-key-leave_"], [class*="st-key-switch_"],
+    [class*="st-key-join_"], [class*="st-key-drop_"] { max-width: 150px; margin-left: auto; }
+}
 @media (max-width: 640px) {
     .block-container { padding-top: 3.5rem; }
     .st-key-logo { max-width: 110px; }
