@@ -559,7 +559,7 @@ def do_cancel(game: Game, row: Dict, at: datetime) -> str:
 # UI
 # ---------------------------------------------------------------------------
 PAGE_STYLE = """<style>
-[data-testid="stMainBlockContainer"] { max-width: 900px; }  /* one centered column for the whole page */
+[data-testid="stMainBlockContainer"] { max-width: 1040px; }  /* one centered column for the whole page */
 .st-key-entry_box {
     background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0.5rem; padding: 1.5rem;
 }
