@@ -578,6 +578,7 @@ PAGE_STYLE = """<style>
 @media (max-width: 640px) {
     .block-container { padding-top: 3.5rem; }
     .st-key-logo { max-width: 110px; }
+    [class*="st-key-week_"] h4 { font-size: 1.1rem; }  /* date and time fit on one line */
     /* WMP and MMP stay side by side, so the email box isn't pushed far down */
     .st-key-status_box [data-testid="stHorizontalBlock"] { flex-wrap: nowrap; gap: 0.75rem; }
     .st-key-status_box [data-testid="stColumn"] { min-width: 0; flex: 1 1 0; }
@@ -762,8 +763,7 @@ def render_card(game: Game, rows_by_game: Dict[Tuple[date, str], List[Dict]], us
     with st.container(border=True, key=f"week_{'in' if me else 'out'}_{game.date}"):
         info, action = st.columns([3, 1], vertical_alignment="center")
         with info:
-            time_text = game.time_label.replace(" ", "\u00a0")  # on a phone the time wraps as one piece
-            st.markdown(f"#### {fmt_day(game.date)} · {time_text}\n{status}")
+            st.markdown(f"#### {fmt_day(game.date)} · {game.time_label}\n{status}")
             if state == "upcoming":
                 st.markdown(f"Lottery opens {fmt_dt(game.opens_at)}.")
             elif state == "open":
