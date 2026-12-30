@@ -560,12 +560,13 @@ def do_cancel(game: Game, row: Dict, at: datetime) -> str:
 # ---------------------------------------------------------------------------
 PAGE_STYLE = """<style>
 .st-key-entry_box {
-    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0; padding: 1.5rem;
+    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0; padding: 1.5rem; max-width: 680px;
 }
-.st-key-entry_box h2 { font-size: 2.1rem; padding-top: 0; }
+.st-key-entry_box h2 { font-size: 1.6rem; padding-top: 0; }
 .st-key-entry_box input { background: #FFFFFF; }
 .st-key-entry_box [data-baseweb="input"], .st-key-entry_box [data-baseweb="base-input"] { background: #FFFFFF; }
 .st-key-status_box, [class*="st-key-week_"] { border-radius: 0; }
+.st-key-status_box { max-width: 680px; }
 [class*="st-key-week_in_"] { border-left: 6px solid #2E8B57; }
 @media (max-width: 640px) {
     .block-container { padding-top: 3.5rem; }
@@ -575,7 +576,7 @@ PAGE_STYLE = """<style>
     .st-key-status_box [data-testid="stColumn"] { min-width: 0; flex: 1 1 0; }
     .st-key-status_box li, .st-key-status_box p { font-size: 0.875rem; }
     .st-key-entry_box { padding: 1.1rem; }
-    .st-key-entry_box h2 { font-size: 1.8rem; }
+    .st-key-entry_box h2 { font-size: 1.5rem; }
 }
 </style>"""
 
