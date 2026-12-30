@@ -549,7 +549,7 @@ def do_cancel(game: Game, row: Dict, at: datetime) -> str:
     email_cancelled(row, game, was_on_roster, promoted)
     if not was_on_roster:
         return "You've been removed from the waitlist. A confirmation email is on its way."
-    msg = "Your signup was removed. A confirmation email is on its way, and Annie will refund your payment as soon as she can if you already paid."
+    msg = "Your signup was removed. A confirmation email is on its way."
     if promoted:
         msg += " The next player on the waitlist has been moved up."
     return msg
