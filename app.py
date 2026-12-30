@@ -376,24 +376,6 @@ def cant_make_it_text() -> str:
     )
 
 
-def email_entered(name: str, email: str, games: List[Game]):
-    """Sent the first time someone enters. After that the site shows their weeks, so there's no email per click."""
-    side = GENDER_LABELS[games[0].side]
-    weeks = "\n".join(f"- {fmt_day(g.date)}, {g.time_label} (results {fmt_dt(g.results_at)})" for g in games)
-    body = (
-        f"Hi {name},\n\n"
-        f"You're entered in the {side} lottery for:\n{weeks}\n\n"
-        f"Location: {LOCATION}\n\n"
-        "We draw each week's lottery the Friday before. You'll get an email each time saying whether you have a "
-        "spot or are on the waitlist. When you signed up has no bearing on your chances, and no payment is needed "
-        "unless you get a spot.\n\n"
-        f"You can add or drop weeks any time at {APP_URL}. Enter this email address there to see the weeks you're "
-        f"signed up for. We won't email you about each week you add.\n\n{SIGN_OFF}"
-    )
-    n = len(games)
-    send_email(email, f"Winter Hoopla - You're entered in {n} {side} {'lottery' if n == 1 else 'lotteries'}", body)
-
-
 def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int] = None) -> bool:
     """You're in / you're waitlisted. Keep in sync with result_email() in winter_hoopla_admin/admin_logic.py."""
     if on_roster:
@@ -433,16 +415,6 @@ def email_promoted(row: Dict, game: Game):
     send_email(row["email"], f"Winter Hoopla - You have a spot for {fmt_day(game.date)}", body)
 
 
-def email_withdrawn(row: Dict, game: Game):
-    body = (
-        f"Hi {row['name']},\n\n"
-        f"You've been removed from the lottery for {game_name(game)} on {fmt_day(game.date)}. "
-        "No payment was taken, so there's nothing to refund.\n\n"
-        f"Hope to see you another week!\n{SIGN_OFF}"
-    )
-    send_email(row["email"], f"Winter Hoopla - Removed from the lottery for {fmt_day(game.date)}", body)
-
-
 def email_cancelled(row: Dict, game: Game, was_on_roster: bool, promoted: List[Dict]):
     """Confirm a cancellation to the player. Dropouts from the roster also CC the organizer."""
     if was_on_roster:
@@ -474,9 +446,8 @@ def email_cancelled(row: Dict, game: Game, was_on_roster: bool, promoted: List[D
 # Actions
 # ---------------------------------------------------------------------------
 def do_enter(games: List[Game], name: str, email: str, at: datetime) -> Optional[str]:
-    """Enter one or more open lotteries. Returns an error message, or None if it worked."""
+    """Enter one or more open lotteries (no email; the site shows it). Returns an error message, or None if it worked."""
     email = email.strip().lower()
-    first_time = load_profile(load_games(), email) is None
     values = [{
         "session_date": g.date.isoformat(), "name": name.strip(), "email": email,
         "gender_match": g.side, "payment_method": None,
@@ -488,8 +459,6 @@ def do_enter(games: List[Game], name: str, email: str, at: datetime) -> Optional
         if "duplicate" in str(e).lower() or "23505" in str(e):
             return "You're already signed up for a session that night. This page now shows your latest signups."
         raise
-    if first_time:
-        email_entered(name.strip(), email, games)
     return None
 
 
@@ -535,7 +504,6 @@ def switch_lottery(game: Game, row: Dict):
 def do_cancel(game: Game, row: Dict, at: datetime) -> str:
     if game.state(at) != "published":  # before results are out nobody has a spot yet
         get_db().table(TABLE).update({"cancelled_at": datetime.now(TZ).isoformat()}).eq("id", row["id"]).execute()
-        email_withdrawn(row, game)
         return "You've been taken out of this lottery."
 
     before, _ = build_roster(load_rows(game), game)

@@ -34,8 +34,8 @@ never sent to browsers.
 - Players enter their email first. If it has a signup this season, they go straight to their weeks; if not, they
   give their name and pick WMP or MMP. Nothing is saved until they sign up for a week. There's no password.
 - The first page also lists who's playing and waitlisted for the next night, from publishing until 7pm that night.
-- Each week shows whether they're signed up, with a button to join or leave. They get one confirmation email, the
-  first time they enter. The site doesn't show who or how many have entered.
+- Each week shows whether they're signed up, with a button to join or leave. Entering or leaving
+  a lottery sends no email; the first one they get is their result. The site doesn't show who or how many have entered.
 - Between noon Friday and publishing, the week says the lottery is being processed and nobody can join or leave.
   The roster and waitlist appear once results are published, and signups stop when the session starts.
 - After entry closes (Friday noon), the organizer clicks **Draw** in the admin app, then publishes at 2pm.
