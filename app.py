@@ -559,21 +559,17 @@ def do_cancel(game: Game, row: Dict, at: datetime) -> str:
 # UI
 # ---------------------------------------------------------------------------
 PAGE_STYLE = """<style>
+[data-testid="stMainBlockContainer"] { max-width: 900px; }  /* one centered column for the whole page */
 .st-key-entry_box {
-    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0; padding: 1.5rem;
+    background: #EDF5FB; border: 2px solid #518DBD; border-radius: 0.5rem; padding: 1.5rem;
 }
-.st-key-entry_box h2 { font-size: 2.1rem; padding-top: 0; }
+.st-key-entry_box h2 { font-size: 1.75rem; padding-top: 0; }
 .st-key-entry_box input { background: #FFFFFF; }
 .st-key-entry_box [data-baseweb="input"], .st-key-entry_box [data-baseweb="base-input"] { background: #FFFFFF; }
-.st-key-status_box, [class*="st-key-week_"] { border-radius: 0; }
-[class*="st-key-week_"] { max-width: 680px; }  /* keeps the button near the week it belongs to */
 [class*="st-key-week_in_"] { border-left: 6px solid #2E8B57; }
 @media (min-width: 641px) {  /* phones keep full-width inputs and buttons */
     .st-key-entry_box [data-testid="stTextInput"] { max-width: 340px; }
     .st-key-entry_box [data-testid="stFormSubmitButton"] { max-width: 150px; }
-    [class*="st-key-week_"] [data-testid="stButton"] { max-width: 150px; }
-    [class*="st-key-enter_"], [class*="st-key-leave_"], [class*="st-key-switch_"],
-    [class*="st-key-join_"], [class*="st-key-drop_"] { max-width: 150px; margin-left: auto; }
 }
 @media (max-width: 640px) {
     .block-container { padding-top: 3.5rem; }
@@ -584,7 +580,7 @@ PAGE_STYLE = """<style>
     .st-key-status_box [data-testid="stColumn"] { min-width: 0; flex: 1 1 0; }
     .st-key-status_box li, .st-key-status_box p { font-size: 0.875rem; }
     .st-key-entry_box { padding: 1.1rem; }
-    .st-key-entry_box h2 { font-size: 1.8rem; }
+    .st-key-entry_box h2 { font-size: 1.6rem; }
 }
 </style>"""
 
@@ -761,48 +757,49 @@ def render_card(game: Game, rows_by_game: Dict[Tuple[date, str], List[Dict]], us
         status = ":green-badge[✓ You're in the lottery]" if me else ":gray-badge[Not signed up]"
 
     with st.container(border=True, key=f"week_{'in' if me else 'out'}_{game.date}"):
-        info, action = st.columns([3, 1], vertical_alignment="center")
-        with info:
-            st.markdown(f"#### {fmt_day(game.date)} · {game.time_label}\n{status}")
-            if state == "upcoming":
-                st.markdown(f"Lottery opens {fmt_dt(game.opens_at)}.")
-            elif state == "open":
-                st.markdown(f"Lottery closes **{fmt_dt(game.closes_at)}**.")
-            elif state == "closed":
-                if at < game.results_at:
-                    st.info(f"The lottery is being processed. Check back at {results_time}"
-                            + ("." if at.date() == game.results_at.date() else f" on {fmt_day(game.results_at.date())}."))
-                else:
-                    st.info("The lottery is still being processed. Results are coming soon, so check back shortly.")
-        with action:
-            if state == "open":
-                if me:
-                    if st.button("Remove me", key=f"leave_{game.date}", width="stretch"):
-                        act(game, "info", do_cancel(game, me, at))
-                elif other:  # only while both lotteries are open: after that they may hold a real spot
-                    if other_open and st.button(f"Switch to {GENDER_LABELS[game.side]}", key=f"switch_{game.date}", width="stretch"):
-                        switch_lottery(game, other)
-                        act(None, "success", None)
-                elif st.button("Sign up", key=f"enter_{game.date}", type="primary", width="stretch"):
-                    act(game, "error", do_enter([game], user["name"], user["email"], at))
-            elif state == "published" and at < game.starts_at and not other:
-                if me:
-                    if st.button("Remove me", key=f"drop_{game.date}", width="stretch"):
-                        st.session_state["confirm"] = me["id"]
-                else:
-                    label = "Sign up" if len(roster) < game.spots else "Join waitlist"
-                    if st.button(label, key=f"join_{game.date}", type="primary", width="stretch"):
-                        ok, msg = do_signup(game, user["name"], user["email"], at)
-                        act(game, "success" if ok else "error", msg)
+        # Title on the left, status on the right (it wraps under the title on a phone)
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", gap="small"):
+            st.markdown(f"#### {fmt_day(game.date)} · {game.time_label}", width="content")
+            if status:
+                st.markdown(status, width="content")
+        if state == "upcoming":
+            st.markdown(f"Lottery opens {fmt_dt(game.opens_at)}.")
+        elif state == "open":
+            st.markdown(f"Lottery closes {fmt_dt(game.closes_at)}.")
+        elif state == "closed":
+            if at < game.results_at:
+                st.info(f"The lottery is being processed. Check back at {results_time}"
+                        + ("." if at.date() == game.results_at.date() else f" on {fmt_day(game.results_at.date())}."))
+            else:
+                st.info("The lottery is still being processed. Results are coming soon, so check back shortly.")
+        if state == "open":
+            if me:
+                if st.button("Remove me", key=f"leave_{game.date}"):
+                    act(game, "info", do_cancel(game, me, at))
+            elif other:  # only while both lotteries are open: after that they may hold a real spot
+                if other_open and st.button(f"Switch to {GENDER_LABELS[game.side]}", key=f"switch_{game.date}"):
+                    switch_lottery(game, other)
+                    act(None, "success", None)
+            elif st.button("Sign up", key=f"enter_{game.date}", type="primary"):
+                act(game, "error", do_enter([game], user["name"], user["email"], at))
+        elif state == "published" and at < game.starts_at and not other:
+            if me:
+                if st.button("Remove me", key=f"drop_{game.date}"):
+                    st.session_state["confirm"] = me["id"]
+            else:
+                label = "Sign up" if len(roster) < game.spots else "Join waitlist"
+                if st.button(label, key=f"join_{game.date}", type="primary"):
+                    ok, msg = do_signup(game, user["name"], user["email"], at)
+                    act(game, "success" if ok else "error", msg)
         show_flash(game.date)
 
         if state == "published" and me and at < game.starts_at and st.session_state.get("confirm") == me["id"]:
             st.warning("Give up your spot? It goes to the next person on the waitlist right away." if has_spot
                        else "Leave the waitlist? You'll lose your place in line.")
-            yes, no = st.columns(2)
-            if yes.button("Yes, remove me", key=f"yes_{game.date}", type="primary", width="stretch"):
+            buttons = st.container(horizontal=True)
+            if buttons.button("Yes, remove me", key=f"yes_{game.date}", type="primary"):
                 act(game, "success", do_cancel(game, me, at))
-            if no.button("Never mind", key=f"no_{game.date}", width="stretch"):
+            if buttons.button("Never mind", key=f"no_{game.date}"):
                 act(game, "info", None)
         if state == "published":
             render_names(game, roster, waitlist, me)
@@ -848,7 +845,7 @@ def render_weeks(games: List[Game], user: Dict, at: datetime):
 
 
 def main():
-    st.set_page_config(page_title="Winter Hoopla", page_icon=drive_image(FAVICON_DRIVE_ID) or "🥏", layout="wide")
+    st.set_page_config(page_title="Winter Hoopla", page_icon=drive_image(FAVICON_DRIVE_ID) or "🥏", layout="centered")
 
     st.markdown(PAGE_STYLE, unsafe_allow_html=True)
     at = now()
@@ -858,7 +855,7 @@ def main():
 
     logo = drive_image(LOGO_DRIVE_ID)
     if logo:
-        logo_col, header_col = st.columns([1, 4])
+        logo_col, header_col = st.columns([1, 3])
         logo_col.container(key="logo").image(logo)
     else:
         header_col = st.container()
@@ -881,13 +878,13 @@ def main():
     else:
         render_weeks(games, user, at)
         st.divider()
-        # On a phone these stack: how it works, payment, what to know.
+        # On a phone these stack: how it works, what to know, payment.
         left, right = st.columns([3, 2], gap="large")
         with left:
             render_how_it_works()
+            render_what_to_know()
         with right:
             render_payment_info()
-            render_what_to_know()
     st.divider()
     st.caption(f"Questions or feedback? Email {CONTACT_EMAIL}.")
 
