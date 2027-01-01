@@ -314,18 +314,18 @@ def mark_emailed(row: Dict):
 # ---------------------------------------------------------------------------
 # Email
 # ---------------------------------------------------------------------------
-def send_email(to_email: str, subject: str, body: str, cc: Optional[str] = None) -> bool:
+def send_email(to_email: str, subject: str, body: str, bcc: Optional[str] = None) -> bool:
     if not EMAIL_CONFIG["enabled"] or not EMAIL_CONFIG["sender_email"]:
         return False
     if EMAIL_CONFIG["test_recipient"]:
         subject = f"[TEST → {to_email}] {subject}"
-        to_email, cc = EMAIL_CONFIG["test_recipient"], None
+        to_email, bcc = EMAIL_CONFIG["test_recipient"], None
     try:
         msg = MIMEText(body, "plain")
         msg["From"] = EMAIL_CONFIG["sender_email"]
         msg["To"] = to_email
-        if cc:
-            msg["Cc"] = cc
+        if bcc:
+            msg["Bcc"] = bcc  # send_message() delivers to it but leaves it out of the email itself
         msg["Subject"] = subject
         with smtplib.SMTP(EMAIL_CONFIG["smtp_server"], EMAIL_CONFIG["smtp_port"]) as server:
             server.starttls()
@@ -345,11 +345,11 @@ def saved_templates() -> Dict[str, Dict]:
         return {}
 
 
-def email_player(key: str, row: Dict, game: Game, cc: Optional[str] = None, **extra) -> bool:
+def email_player(key: str, row: Dict, game: Game, bcc: Optional[str] = None, **extra) -> bool:
     values = {"name": row["name"], "session": GENDER_LABELS[game.side], "date": fmt_day(game.date),
               "time": game.time_label, **extra}
     subject, body = email_text.render(key, values, saved_templates(), bonus=game.date < TIMES_CHANGE)
-    return send_email(row["email"], subject, body, cc=cc)
+    return send_email(row["email"], subject, body, bcc=bcc)
 
 
 def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int] = None) -> bool:
@@ -362,10 +362,10 @@ def email_promoted(row: Dict, game: Game):
 
 
 def email_cancelled(row: Dict, game: Game, was_on_roster: bool, promoted: List[Dict]):
-    """Confirm a cancellation to the player. Dropouts from the roster also CC the organizer."""
+    """Confirm a cancellation to the player. Dropouts from the roster also BCC the organizer."""
     if was_on_roster:
         moved_up = ", ".join(p["name"] for p in promoted) or "No one (the spot is open)"
-        email_player("dropped", row, game, cc=CONTACT_EMAIL, email=row["email"],
+        email_player("dropped", row, game, bcc=CONTACT_EMAIL, email=row["email"],
                      removed_at=fmt_dt(datetime.now(TZ)), moved_up=moved_up)
     else:
         email_player("left_waitlist", row, game)
