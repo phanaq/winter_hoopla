@@ -2,8 +2,8 @@
 
     tuesday    morning of a session: everyone with a spot that night
     wednesday  the whole list: signups are open for next Tuesday
-    friday     after results are published, only if spots are left: the whole list, except people
-               already signed up that night
+    friday     after results are published, only if spots are left: people on the whole list whose Gender
+               match has open spots, except anyone already signed up that night
 
 The whole list = people with "Session 2" ticked in the signup Google Sheet, plus anyone signed up for a
 Session 2 night, minus anyone with "No emails" ticked (that column is optional). The sheet is read
@@ -29,7 +29,7 @@ import app  # the signup site: schedule and roster rules live there
 import email_text
 
 SENT = "sent_emails"
-SHEET_COLUMN, OPT_OUT_COLUMN = "Session 2", "No emails"
+SHEET_COLUMN, GENDER_COLUMN, OPT_OUT_COLUMN = "Session 2", "Gender match", "No emails"
 BATCH = 90  # Gmail allows 100 recipients per message
 KINDS = {1: "tuesday", 2: "wednesday", 4: "friday", 5: "friday"}  # by weekday; Saturday catches late results
 
@@ -55,17 +55,32 @@ def fetch_sheet() -> str:
     return resp.content.decode("utf-8-sig")
 
 
-def whole_list(signup_emails: Set[str]) -> Set[str]:
+def whole_list(signups: Dict[str, Set[str]]) -> Dict[str, Set[str]]:
+    """Everyone on the list, with the sessions each could play in ("wmp" / "mmp").
+
+    That's the sheet's Gender match; for people not in the sheet, the sessions they've signed up for (`signups`).
+    A blank or unfamiliar Gender match counts as both, so nobody misses out over an empty cell.
+    """
     rows = list(csv.DictReader(io.StringIO(fetch_sheet())))
-    for column in ("Email", SHEET_COLUMN):
+    for column in ("Email", SHEET_COLUMN, GENDER_COLUMN):
         if not rows or column not in rows[0]:
             raise Problem(f"The signup sheet has no '{column}' column, so nothing was sent.")
 
-    def ticked(column: str) -> Set[str]:
-        return {r["Email"].strip().lower() for r in rows
-                if (r.get(column) or "").strip().upper() == "TRUE" and "@" in (r["Email"] or "")}
-
-    return (ticked(SHEET_COLUMN) | signup_emails) - ticked(OPT_OUT_COLUMN)
+    listed: Set[str] = set()
+    opted_out: Set[str] = set()
+    sides: Dict[str, Set[str]] = {}
+    for r in rows:
+        email = (r["Email"] or "").strip().lower()
+        if "@" not in email:
+            continue
+        ticked = lambda column: (r.get(column) or "").strip().upper() == "TRUE"
+        match = (r[GENDER_COLUMN] or "").strip().lower()
+        sides.setdefault(email, set()).update({match} if match in app.GENDER_LABELS else app.GENDER_LABELS)
+        if ticked(SHEET_COLUMN):
+            listed.add(email)
+        if ticked(OPT_OUT_COLUMN):
+            opted_out.add(email)
+    return {e: sides.get(e) or signups[e] for e in (listed | set(signups)) - opted_out}
 
 
 def already_sent(kind: str, night: date) -> Set[str]:
@@ -106,7 +121,7 @@ def wednesday(games, rows, everyone) -> List[Mail]:
         "session_times": "\n".join(f"- {app.GENDER_LABELS[g.side]}: {g.time_label}" for g in games),
         "closes": app.fmt_dt(min(g.closes_at for g in games)),
     }
-    return [Mail(*email_text.render("wednesday", values, app.saved_templates()), everyone)]
+    return [Mail(*email_text.render("wednesday", values, app.saved_templates()), set(everyone))]
 
 
 def friday(games, rows, everyone, preview: bool) -> List[Mail]:
@@ -126,7 +141,9 @@ def friday(games, rows, everyone, preview: bool) -> List[Mail]:
         "open_spots": "\n".join(f"- {app.GENDER_LABELS[g.side]}, {g.time_label}: {count(n)} open" for g, n in left),
     }
     signed_up = set().union(*(emails_of(rows[g.key]) for g in games))  # playing or waitlisted that night
-    return [Mail(*email_text.render("friday", values, app.saved_templates()), everyone - signed_up)]
+    open_sides = {g.side for g, _ in left}
+    to = {e for e, sides in everyone.items() if sides & open_sides} - signed_up
+    return [Mail(*email_text.render("friday", values, app.saved_templates()), to)]
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +206,11 @@ def run(kind: str, send_it: bool = False, preview: bool = False) -> None:
     if kind == "tuesday":
         mails = tuesday(games, rows, not send_it)
     else:
-        everyone = whole_list(set().union(*(emails_of(r) for r in rows.values())))
+        signups: Dict[str, Set[str]] = {}
+        for g in all_games:
+            for e in emails_of(rows[g.key]):
+                signups.setdefault(e, set()).add(g.side)
+        everyone = whole_list(signups)
         mails = wednesday(games, rows, everyone) if kind == "wednesday" else friday(games, rows, everyone, not send_it)
 
     for m in mails:

@@ -91,7 +91,8 @@ HOOPLA_NOW="2026-11-13 17:05" streamlit run app.py
 - **Tuesday, about 8am:** everyone with a spot that night.
 - **Wednesday, about 10am:** the whole list, saying signups are open for next Tuesday.
 - **Friday, about 3pm** (tries again at 5pm and Saturday 10am): only if spots are left after both sessions are
-  published. Goes to the whole list except people already signed up that night. If results aren't published yet the
+  published. Goes to people on the whole list whose **Gender match** has open spots, except anyone already signed up
+  that night. If results aren't published yet the
   run fails, so GitHub emails the repo owner.
 
 The whole list is everyone with **Session 2** ticked in the signup Google Sheet, plus anyone with a Session 2 signup.
