@@ -121,6 +121,7 @@ def friday(games, rows, everyone, preview: bool) -> List[Mail]:
     count = lambda n: f"{n} spot{'' if n == 1 else 's'}"
     values = {
         "date": app.fmt_day(games[0].date),
+        "open_sessions": " and ".join(app.GENDER_LABELS[g.side] for g, _ in left),  # "WMP and MMP", or just one
         "open_summary": " and ".join(f"{count(n)} in {app.GENDER_LABELS[g.side]}" for g, n in left),
         "open_spots": "\n".join(f"- {app.GENDER_LABELS[g.side]}, {g.time_label}: {count(n)} open" for g, n in left),
     }
