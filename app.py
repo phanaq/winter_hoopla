@@ -401,7 +401,7 @@ def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int]
         body = (
             f"Hi {row['name']},\n\n"
             f"You're #{position} on the waitlist for {game_name(game)} on {fmt_day(game.date)}. "
-            "No payment is needed for now. If a spot opens up, we'll email you right away with payment options.\n\n"
+            "If you are moved up from the waitlist we will send you an email.\n\n"
             f"{game_details(game)}\n"
             f"If you no longer want a spot, please remove yourself from the waitlist at {APP_URL}.\n\n{SIGN_OFF}"
         )
