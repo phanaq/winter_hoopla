@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+import email_text
+
 # ---------------------------------------------------------------------------
 # Season settings — edit these each session
 # ---------------------------------------------------------------------------
@@ -37,7 +39,6 @@ ZELLE_URL = "https://enroll.zellepay.com/qr-codes/?data=eyJuYW1lIjoiV0lOVEVSIEhP
 ZELLE_CONTACT = "WinterHoopla"  # Zelle ID (matches Zelle_QR.png); Zelle option is hidden while blank
 CONTACT_EMAIL = "winterhoopla@gmail.com"
 APP_URL = "https://winter-hoopla.streamlit.app/"
-WAIVER_URL = "https://drive.google.com/file/d/1CbCuJlXK6deAakxhakcUkkTF7jypE3Np/view?usp=sharing"
 
 # Designer assets (hosted on Google Drive)
 FAVICON_DRIVE_ID = "1hpdyNpeAp5AXoyf4svHIog7X0i8h_FvX"
@@ -336,118 +337,38 @@ def send_email(to_email: str, subject: str, body: str, cc: Optional[str] = None)
         return False
 
 
-SIGN_OFF = "- Annie\n\n(This is an automated email.)"
+def saved_templates() -> Dict[str, Dict]:
+    """Wording edited on the admin app's Emails page. If it can't be read, the original text is used."""
+    try:
+        return {t["key"]: t for t in get_db().table(email_text.TABLE).select("key,subject,body").execute().data or []}
+    except Exception:
+        return {}
 
 
-def game_name(game: Game) -> str:
-    return f"the {GENDER_LABELS[game.side]} session"
-
-
-def game_details(game: Game) -> str:
-    return (f"Session: {GENDER_LABELS[game.side]} Winter Hoopla indoor goaltimate\n"
-            f"Date/Time: {fmt_day(game.date)}, {game.time_label}\nLocation: {LOCATION}\n")
-
-
-def pickup_text(night: date) -> str:
-    # Keep in sync with pickup_text() in winter_hoopla_admin/admin_logic.py.
-    if night >= TIMES_CHANGE:
-        return ""
-    return (f"Bonus: there's a mixed/pickup session from {PICKUP_TIME}, free for everyone playing in either "
-            "the WMP or MMP session that night.\n\n")
-
-
-def payment_options_text() -> str:
-    # Keep in sync with payment_text() in winter_hoopla_admin/admin_logic.py.
-    return (
-        f"We recommend {PRICE} per night, but pay what you can, no questions asked. "
-        "Please pay beforehand if possible, or at the field:\n"
-        f"- Zelle ID: {ZELLE_CONTACT}. "
-        "Please include the date of play in your payment description. Use the Zelle ID, link or QR code on the signup page, "
-        "NOT an email address. Zelle payments sent to an email address will not go through.\n"
-        + (f"- Venmo: @{VENMO_HANDLE}. Please include the date of play in your payment description.\n"
-           if VENMO_ENABLED else "")
-        + "- Cash in person at the field\n"
-    )
-
-
-def waiver_text() -> str:
-    # Keep in sync with waiver_text() in winter_hoopla_admin/admin_logic.py.
-    return f"If you haven't signed a waiver yet, please email us a signed copy or bring one with you: {WAIVER_URL}\n"
-
-
-def cant_make_it_text() -> str:
-    return (
-        f"If you can't make it, please remove your signup at {APP_URL} so the next person on the waitlist "
-        "gets your spot. If you've already paid, Annie will refund you as soon as she can.\n"
-    )
+def email_player(key: str, row: Dict, game: Game, cc: Optional[str] = None, **extra) -> bool:
+    values = {"name": row["name"], "session": GENDER_LABELS[game.side], "date": fmt_day(game.date),
+              "time": game.time_label, **extra}
+    subject, body = email_text.render(key, values, saved_templates(), bonus=game.date < TIMES_CHANGE)
+    return send_email(row["email"], subject, body, cc=cc)
 
 
 def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int] = None) -> bool:
-    """You're in / you're waitlisted. Keep in sync with result_email() in winter_hoopla_admin/admin_logic.py."""
-    if on_roster:
-        subject = f"Winter Hoopla - You're in for {fmt_day(game.date)}"
-        body = (
-            f"Hi {row['name']},\n\n"
-            f"You have a spot in {game_name(game)} on {fmt_day(game.date)}!\n\n"
-            f"{game_details(game)}\n"
-            f"{pickup_text(game.date)}"
-            f"{payment_options_text()}\n"
-            f"{waiver_text()}\n"
-            f"{cant_make_it_text()}\n"
-            f"See you on the field!\n{SIGN_OFF}"
-        )
-    else:
-        subject = f"Winter Hoopla - Waitlisted for {fmt_day(game.date)}"
-        body = (
-            f"Hi {row['name']},\n\n"
-            f"You're #{position} on the waitlist for {game_name(game)} on {fmt_day(game.date)}. "
-            "If you are moved up from the waitlist we will send you an email.\n\n"
-            f"{game_details(game)}\n"
-            f"If you no longer want a spot, please remove yourself from the waitlist at {APP_URL}.\n\n{SIGN_OFF}"
-        )
-    return send_email(row["email"], subject, body)
+    """You're in / you're waitlisted."""
+    return email_player("spot", row, game) if on_roster else email_player("waitlist", row, game, position=position)
 
 
 def email_promoted(row: Dict, game: Game):
-    body = (
-        f"Hi {row['name']},\n\n"
-        f"A spot opened up and you've been moved off the waitlist. You now have a spot in "
-        f"{game_name(game)} on {fmt_day(game.date)}.\n\n"
-        f"{game_details(game)}\n"
-        f"{pickup_text(game.date)}"
-        f"{payment_options_text()}\n"
-        f"{waiver_text()}\n"
-        f"{cant_make_it_text()}\n"
-        f"See you on the field!\n{SIGN_OFF}"
-    )
-    send_email(row["email"], f"Winter Hoopla - You have a spot for {fmt_day(game.date)}", body)
+    email_player("moved_up", row, game)
 
 
 def email_cancelled(row: Dict, game: Game, was_on_roster: bool, promoted: List[Dict]):
     """Confirm a cancellation to the player. Dropouts from the roster also CC the organizer."""
     if was_on_roster:
         moved_up = ", ".join(p["name"] for p in promoted) or "No one (the spot is open)"
-        body = (
-            f"Hi {row['name']},\n\n"
-            f"Your cancellation for {game_name(game)} on {fmt_day(game.date)} went through. You're no longer signed up.\n\n"
-            "Payment: if you already paid, Annie will refund your payment as soon as she can.\n\n"
-            "Details:\n"
-            f"Name: {row['name']}\n"
-            f"Email: {row['email']}\n"
-            f"Session: {game.label}\n"
-            f"Removed at: {fmt_dt(datetime.now(TZ))}\n"
-            f"Moved up from the waitlist: {moved_up}\n\n"
-            f"Hope to see you another week!\n{SIGN_OFF}"
-        )
-        send_email(row["email"], f"Winter Hoopla - Cancellation confirmed for {fmt_day(game.date)}", body, cc=CONTACT_EMAIL)
+        email_player("dropped", row, game, cc=CONTACT_EMAIL, email=row["email"],
+                     removed_at=fmt_dt(datetime.now(TZ)), moved_up=moved_up)
     else:
-        body = (
-            f"Hi {row['name']},\n\n"
-            f"You've been removed from the waitlist for {game_name(game)} on {fmt_day(game.date)}. "
-            "No payment was taken, so there's nothing to refund.\n\n"
-            f"Hope to see you another week!\n{SIGN_OFF}"
-        )
-        send_email(row["email"], f"Winter Hoopla - Removed from the waitlist for {fmt_day(game.date)}", body)
+        email_player("left_waitlist", row, game)
 
 
 # ---------------------------------------------------------------------------

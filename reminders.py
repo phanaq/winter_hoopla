@@ -25,13 +25,13 @@ from datetime import date, datetime, timedelta
 from email.mime.text import MIMEText
 from typing import Dict, List, NamedTuple, Optional, Set
 
-import app  # the signup site: schedule, roster rules and payment text live there
+import app  # the signup site: schedule and roster rules live there
+import email_text
 
 SENT = "sent_emails"
 SHEET_COLUMN, OPT_OUT_COLUMN = "Session 2", "No emails"
 BATCH = 90  # Gmail allows 100 recipients per message
 KINDS = {1: "tuesday", 2: "wednesday", 4: "friday", 5: "friday"}  # by weekday; Saturday catches late results
-LIST_FOOTER = "Don't want these emails? Reply and we'll take you off the list."
 
 
 class Mail(NamedTuple):
@@ -85,49 +85,28 @@ def emails_of(rows: List[Dict]) -> Set[str]:
     return {r["email"].strip().lower() for r in rows}
 
 
-def session_lines(games: List["app.Game"]) -> str:
-    return "\n".join(f"- {app.GENDER_LABELS[g.side]}: {g.time_label}" for g in games)
-
-
 def tuesday(games, rows, preview: bool) -> List[Mail]:
     """One email per session, to the people with a spot in it."""
-    out = []
+    out, saved = [], app.saved_templates()
     for g in games:
+        side = app.GENDER_LABELS[g.side]
         if not g.published_at and not preview:
-            print(f"{app.GENDER_LABELS[g.side]}: results aren't published, so nobody has a spot to be reminded about.")
+            print(f"{side}: results aren't published, so nobody has a spot to be reminded about.")
             continue
         roster, _ = app.build_roster(rows[g.key], g)
-        side = app.GENDER_LABELS[g.side]
-        out.append(Mail(
-            f"Winter Hoopla - Reminder: you're playing tonight, {app.fmt_day(g.date)}",
-            "Hi,\n\n"
-            f"Quick reminder that you have a spot in the {side} session tonight, {app.fmt_day(g.date)}.\n\n"
-            f"Time: {g.time_label}\nLocation: {app.LOCATION}\n\n"
-            f"{app.pickup_text(g.date)}"
-            f"If you can't make it, please remove yourself at {app.APP_URL} as soon as you can so the next person "
-            "on the waitlist gets your spot.\n\n"
-            "Please bring a light, a dark, and water. Molded plastic or turf cleats are fine.\n\n"
-            f"If you haven't paid yet: {app.payment_options_text()}\n"
-            f"{app.waiver_text()}\n"
-            f"See you tonight!\n{app.SIGN_OFF}",
-            emails_of(roster)))
+        values = {"session": side, "date": app.fmt_day(g.date), "time": g.time_label}
+        text = email_text.render("tuesday", values, saved, bonus=g.date < app.TIMES_CHANGE)
+        out.append(Mail(*text, emails_of(roster)))
     return out
 
 
 def wednesday(games, rows, everyone) -> List[Mail]:
-    g = games[0]
-    closes = app.fmt_dt(min(x.closes_at for x in games))
-    return [Mail(
-        f"Winter Hoopla - Lottery signups are open for {app.fmt_day(g.date)}",
-        "Hi,\n\n"
-        f"Lottery signups are open for Winter Hoopla on {app.fmt_day(g.date)} at {app.LOCATION}:\n"
-        f"{session_lines(games)}\n\n"
-        f"Sign up by {closes}: {app.APP_URL}\n\n"
-        "On Friday afternoon we'll email everyone who entered to say whether they have a spot or are on the "
-        "waitlist. When you sign up has no bearing on your chances. You can sign up for later weeks too.\n\n"
-        "Already signed up? You're all set. If your plans have changed, please remove yourself at the same link.\n\n"
-        f"{app.SIGN_OFF}\n\n{LIST_FOOTER}",
-        everyone)]
+    values = {
+        "date": app.fmt_day(games[0].date),
+        "session_times": "\n".join(f"- {app.GENDER_LABELS[g.side]}: {g.time_label}" for g in games),
+        "closes": app.fmt_dt(min(g.closes_at for g in games)),
+    }
+    return [Mail(*email_text.render("wednesday", values, app.saved_templates()), everyone)]
 
 
 def friday(games, rows, everyone, preview: bool) -> List[Mail]:
@@ -139,19 +118,14 @@ def friday(games, rows, everyone, preview: bool) -> List[Mail]:
     if not left:
         print("Both sessions are full, so there's nothing to send.")
         return []
-    g = games[0]
     count = lambda n: f"{n} spot{'' if n == 1 else 's'}"
-    summary = " and ".join(f"{count(n)} in {app.GENDER_LABELS[x.side]}" for x, n in left)
-    signed_up = set().union(*(emails_of(rows[x.key]) for x in games))  # playing or waitlisted that night
-    return [Mail(
-        f"Winter Hoopla - {summary} still open for {app.fmt_day(g.date)}",
-        "Hi,\n\n"
-        f"The lottery has run for {app.fmt_day(g.date)} and there's still room to play:\n"
-        + "\n".join(f"- {app.GENDER_LABELS[x.side]}, {x.time_label}: {count(n)} open" for x, n in left)
-        + f"\n\nSpots are first come, first served now. Sign up here: {app.APP_URL}\n\n"
-        f"Location: {app.LOCATION}\n\n"
-        f"{app.SIGN_OFF}\n\n{LIST_FOOTER}",
-        everyone - signed_up)]
+    values = {
+        "date": app.fmt_day(games[0].date),
+        "open_summary": " and ".join(f"{count(n)} in {app.GENDER_LABELS[g.side]}" for g, n in left),
+        "open_spots": "\n".join(f"- {app.GENDER_LABELS[g.side]}, {g.time_label}: {count(n)} open" for g, n in left),
+    }
+    signed_up = set().union(*(emails_of(rows[g.key]) for g in games))  # playing or waitlisted that night
+    return [Mail(*email_text.render("friday", values, app.saved_templates()), everyone - signed_up)]
 
 
 # ---------------------------------------------------------------------------

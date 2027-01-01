@@ -103,3 +103,9 @@ secrets in GitHub (Settings > Secrets and variables > Actions): `SUPABASE_URL`, 
 are set, nothing is sent. To try it, run **Hoopla emails** from the Actions tab with mode `preview`, which sends one
 copy to the Hoopla inbox. To stop the emails, disable that workflow there. GitHub also disables schedules after 60
 days without a commit to the repo.
+
+## Email wording
+
+Edit it on the admin app's **Emails** page (needs `supabase/migrations/20270101000000_email_templates.sql`). Saved
+versions are used right away by both apps and the scheduled emails. The original texts are in `email_text.py`, which
+must stay identical in this repo and `winter_hoopla_admin`.
