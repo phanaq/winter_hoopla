@@ -37,6 +37,7 @@ ZELLE_URL = "https://enroll.zellepay.com/qr-codes/?data=eyJuYW1lIjoiV0lOVEVSIEhP
 ZELLE_CONTACT = "WinterHoopla"  # Zelle ID (matches Zelle_QR.png); Zelle option is hidden while blank
 CONTACT_EMAIL = "winterhoopla@gmail.com"
 APP_URL = "https://winter-hoopla.streamlit.app/"
+WAIVER_URL = "https://drive.google.com/file/d/1CbCuJlXK6deAakxhakcUkkTF7jypE3Np/view?usp=sharing"
 
 # Designer assets (hosted on Google Drive)
 FAVICON_DRIVE_ID = "1hpdyNpeAp5AXoyf4svHIog7X0i8h_FvX"
@@ -360,13 +361,18 @@ def payment_options_text() -> str:
     return (
         f"We recommend {PRICE} per night, but pay what you can, no questions asked. "
         "Please pay beforehand if possible, or at the field:\n"
-        f"- Zelle ID: {ZELLE_CONTACT} ({ZELLE_URL}). "
-        "Please include the date of play. Use the Zelle ID, link or QR code on the signup page, "
+        f"- Zelle ID: {ZELLE_CONTACT}. "
+        "Please include the date of play in your payment description. Use the Zelle ID, link or QR code on the signup page, "
         "NOT an email address. Zelle payments sent to an email address will not go through.\n"
-        + (f"- Venmo: @{VENMO_HANDLE} ({VENMO_URL}). Please include the date of play.\n"
+        + (f"- Venmo: @{VENMO_HANDLE}. Please include the date of play in your payment description.\n"
            if VENMO_ENABLED else "")
         + "- Cash in person at the field\n"
     )
+
+
+def waiver_text() -> str:
+    # Keep in sync with waiver_text() in winter_hoopla_admin/admin_logic.py.
+    return f"If you haven't signed a waiver yet, please email us a signed copy or bring one with you: {WAIVER_URL}\n"
 
 
 def cant_make_it_text() -> str:
@@ -386,6 +392,7 @@ def email_result(row: Dict, game: Game, on_roster: bool, position: Optional[int]
             f"{game_details(game)}\n"
             f"{pickup_text(game.date)}"
             f"{payment_options_text()}\n"
+            f"{waiver_text()}\n"
             f"{cant_make_it_text()}\n"
             f"See you on the field!\n{SIGN_OFF}"
         )
@@ -409,6 +416,7 @@ def email_promoted(row: Dict, game: Game):
         f"{game_details(game)}\n"
         f"{pickup_text(game.date)}"
         f"{payment_options_text()}\n"
+        f"{waiver_text()}\n"
         f"{cant_make_it_text()}\n"
         f"See you on the field!\n{SIGN_OFF}"
     )

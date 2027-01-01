@@ -108,6 +108,7 @@ def tuesday(games, rows, preview: bool) -> List[Mail]:
             "on the waitlist gets your spot.\n\n"
             "Please bring a light, a dark, and water. Molded plastic or turf cleats are fine.\n\n"
             f"If you haven't paid yet: {app.payment_options_text()}\n"
+            f"{app.waiver_text()}\n"
             f"See you tonight!\n{app.SIGN_OFF}",
             emails_of(roster)))
     return out
